@@ -22,11 +22,13 @@ Not released, and not ready to rely on yet.
 
 ## Using wt-guard today
 
+The [docs page](https://itsraghul.github.io/agent-guard/) covers setup from start to finish. To install:
+
 ```bash
-cargo build --release
+cargo install --locked --git https://github.com/itsraghul/agent-guard wt-guard
 ```
 
-The binary is `target/release/wt-guard`. Run it inside any worktree:
+Or build it in a clone with `cargo build --release`; the binary is then `target/release/wt-guard`. Run it inside any worktree:
 
 ```
 $ wt-guard snap

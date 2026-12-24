@@ -96,9 +96,9 @@ footer{background:var(--code);color:#f2eee8;font-size:15px}footer p{margin:0;max
 
 <section id="install" class="white">
 <h2>Install from source</h2>
-<p><span>There is no package or download yet. You need git, Rust 1.89 or newer, and a copy of the <code>agent-guard</code> repository.</span></p>
-<div class="step"><div><h3>Build and install</h3><p>Run this in the repository. It puts <code>wt-guard</code> in <code>~/.cargo/bin</code>.</p></div>
-<div><pre>cargo install --path crates/wt-guard</pre></div></div>
+<p><span>There is no ready-made download yet, so cargo builds it on your machine. You need git and Rust 1.89 or newer.</span></p>
+<div class="step"><div><h3>Build and install</h3><p>Run this anywhere. It puts <code>wt-guard</code> in <code>~/.cargo/bin</code>. Run it again to update.</p></div>
+<div><pre>cargo install --locked --git https://github.com/itsraghul/agent-guard wt-guard</pre></div></div>
 <div class="step"><div><h3>Check that your shell finds it</h3><p>Keep this path. The Claude Code settings may need it.</p></div>
 <div><pre>command -v wt-guard</pre></div></div>
 <div class="step"><div><h3>Take a first snapshot</h3><p>Run it in any git worktree. The main checkout counts as one.</p></div>
@@ -224,7 +224,9 @@ git worktree add ../recovered COMMIT</pre></div>
 <div>
 <p class="fig">97 tests</p>
 <p>71 of them run the real <code>wt-guard</code> program and the installed git. No part of git is faked. Each one gets a temporary directory with its own home, settings and state folder, so your repositories and git config are never touched.</p>
-<pre>cargo test</pre>
+<pre>git clone https://github.com/itsraghul/agent-guard
+cd agent-guard
+cargo test</pre>
 <p style="margin-top:14px">To run one group, name its file:</p>
 <pre>cargo test -p wt-guard --test hook</pre>
 </div>
@@ -277,7 +279,7 @@ sh experiments/bench/snap-latency.sh</pre></div></div>
 <div class="step"><div><h3>Uninstall</h3><p>Take the wt-guard entries out of <code>~/.claude/settings.json</code> first. The folder <code>~/.local/state/wt-guard</code> then holds the only copies of saved ignored files, for every repository. Delete it when you no longer need them.</p></div><div><pre>cargo uninstall wt-guard</pre></div></div>
 </section>
 
-<footer><p>wt-guard is part of the <code>agent-guard</code> repository. <code>docs/plan.md</code> has the full algorithm and measurements, and <code>docs/analysis.md</code> the experiments behind the design.</p></footer>
+<footer><p>The source is on <a href="https://github.com/itsraghul/agent-guard">GitHub</a>, under the MIT or Apache-2.0 licence. <a href="https://github.com/itsraghul/agent-guard/blob/main/docs/plan.md">plan.md</a> has the full algorithm and measurements, and <a href="https://github.com/itsraghul/agent-guard/blob/main/docs/analysis.md">analysis.md</a> the experiments behind the design.</p></footer>
 
 <script>
 {
