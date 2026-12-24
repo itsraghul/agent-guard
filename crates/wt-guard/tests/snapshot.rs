@@ -788,10 +788,16 @@ fn the_state_directory_holds_only_what_is_documented() {
 
     let state = sb.root.join("state");
     for file in files_under(&state) {
+        let in_repo = |dir: &str, end: &str| {
+            file.starts_with("wt-guard/repos/") && file.contains(dir) && file.ends_with(end)
+        };
+        // Copies on their way into the vault live in `vault/tmp/` and must be gone by now.
         let expected = file == "wt-guard/git-program"
-            || (file.starts_with("wt-guard/repos/")
-                && (file.contains("/lock/") && file.ends_with(".lock")
-                    || file.contains("/shadow/") && file.ends_with(".index")));
+            || in_repo("/lock/", ".lock")
+            || in_repo("/shadow/", ".index")
+            || in_repo("/vault/objects/", "")
+            || in_repo("/vault/manifests/", "")
+            || in_repo("/vault/cache/", "");
         assert!(expected, "unexpected file in the state directory: {file}");
     }
 }

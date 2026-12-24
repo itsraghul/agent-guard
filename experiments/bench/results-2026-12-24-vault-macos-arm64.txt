@@ -1,0 +1,29 @@
+== wt-guard snap latency, 50000 tracked files (Darwin arm64, git 2.50.1, load 8.93 11.52 19.52) ==
+TIME  overhead of the timer itself (no-op)                       9 9 9 8 9 ms  (median 9)
+TIME  git status --porcelain -uall (for scale)                   620 85 88 84 99 ms  (median 88)
+-- clean tree
+TIME  first snapshot (seeds the shadow index)                    1005 ms  (single run)
+TIME  nothing changed (dedupe path)                              178 142 128 133 123 ms  (median 133)
+TIME  one file edited since the last snapshot                    226 170 193 168 208 ms  (median 193)
+-- typical dirty tree: 20 modified, 5 untracked
+TIME  first snapshot after the edits                             265 ms  (single run)
+TIME  one file edited since the last snapshot                    204 295 316 588 235 ms  (median 295)
+-- heavy dirty tree: plus 3,000 untracked files
+TIME  first snapshot after the 3,000 files appear                5311 ms  (single run)
+TIME  one file edited since the last snapshot                    291 372 273 368 236 ms  (median 291)
+TIME  nothing changed (dedupe path)                              208 173 166 188 170 ms  (median 173)
+-- ignored files: .env, 200 files in results/, a node_modules of 20,000 files
+TIME  first snapshot with them (201 files copied and hashed)     572 ms  (single run)
+TIME  one file edited, ignored files hashed again each time      400 314 260 319 227 ms  (median 314)
+TIME  one file edited (remembers the hashes)                     250 ms  (single run)
+TIME  one file edited, ignored files unchanged                   192 181 225 228 173 ms  (median 192)
+TIME  the same without the vault (--no-vault)                    166 179 153 170 183 ms  (median 170)
+TIME  nothing changed (dedupe path)                              167 124 131 129 148 ms  (median 131)
+TIME  only .env edited                                           190 268 189 471 174 ms  (median 190)
+NOTE  snapshots kept: 41
+
+Side by side, 15 alternating runs each, same repository (the machine was busy: load 11-12):
+  one file edited, no ignored files at all:   with the vault 241 ms, with --no-vault 202 ms
+  one file edited, 201 ignored files at rest: with the vault 180 ms, with --no-vault 158 ms
+  git ls-files --others --ignored --exclude-standard --directory alone: 78 ms
+  vault size after the run: 844K

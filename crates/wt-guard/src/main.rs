@@ -1,26 +1,32 @@
 //! Command line for wt-guard. Exit codes: 0 done, 1 failed, 2 wrong usage.
 
 use std::ffi::{OsStr, OsString};
+use std::io::Read;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use wt_guard::error::{Error, Result};
 use wt_guard::repo::Worktree;
 use wt_guard::snapshot::{self, Outcome};
 use wt_guard::store::{self, Record};
-use wt_guard::{restore, util};
+use wt_guard::vault::{self, Vault};
+use wt_guard::{hook, restore, util};
 
 const USAGE: &str = "\
 wt-guard: worktree insurance
 
 usage:
-  wt-guard snap [PATH] [--trigger NAME] [--max-file-mb N] [--force] [--quiet]
+  wt-guard snap [PATH] [--trigger NAME] [--max-file-mb N] [--no-vault] [--force] [--quiet]
       Snapshot the worktree containing PATH (default: the current directory).
+      Gitignored files such as .env are copied to a private vault outside git.
   wt-guard ls [--json]
       List snapshots in this repository, deleted worktrees first.
   wt-guard show ID
       Show what a snapshot holds and what it left out.
   wt-guard restore ID --to DIR [--branch NAME] [--dry-run]
       Recreate the worktree in DIR, which must be new or empty.
+  wt-guard hook claude
+      For Claude Code's hook settings. Reads the hook input on standard input and
+      snapshots when the event calls for it. Always exits 0 and prints nothing.
   wt-guard --version | --help
 
 A snapshot is an ordinary commit. Without wt-guard, `git worktree add DIR COMMIT` or
@@ -66,6 +72,10 @@ fn run(mut argv: Vec<OsString>) -> std::result::Result<(), Failure> {
         Some("ls") => cmd_ls(args),
         Some("show") => cmd_show(args),
         Some("restore") => cmd_restore(args),
+        Some("hook") => {
+            cmd_hook(args);
+            Ok(())
+        }
         Some("--help" | "-h" | "help") => {
             println!("{USAGE}");
             Ok(())
@@ -150,6 +160,7 @@ fn cmd_snap(mut args: Args) -> std::result::Result<(), Failure> {
         None => snapshot::DEFAULT_MAX_FILE_BYTES,
     };
     let force = args.flag("--force");
+    let no_vault = args.flag("--no-vault");
     let quiet = args.flag("--quiet");
     let path = args.positional().map(PathBuf::from);
     args.finish()?;
@@ -162,6 +173,9 @@ fn cmd_snap(mut args: Args) -> std::result::Result<(), Failure> {
         trigger: trigger.unwrap_or_else(|| "manual".to_string()),
         max_file_bytes,
         force,
+        vault: (!no_vault).then(vault::Limits::default),
+        session: None,
+        note: None,
     };
     let outcome = snapshot::snapshot(&wt, &opts)?;
     if quiet {
@@ -181,6 +195,14 @@ fn cmd_snap(mut args: Args) -> std::result::Result<(), Failure> {
             for s in &c.skipped {
                 println!("  not captured: {s}");
             }
+            match c.vault {
+                Some((files, 0)) => println!("  ignored files: {files} saved"),
+                Some((files, left)) => println!(
+                    "  ignored files: {files} saved, {left} left out (`wt-guard show {}` lists them)",
+                    c.id
+                ),
+                None => {}
+            }
             for note in &c.notes {
                 println!("  note: {note}");
             }
@@ -189,6 +211,26 @@ fn cmd_snap(mut args: Args) -> std::result::Result<(), Failure> {
         Outcome::Busy => println!("skipped: another snapshot of this worktree is running"),
     }
     Ok(())
+}
+
+/// Never fails, whatever it is given: an agent treats exit status 2 from a hook as "block
+/// this command" or "do not stop yet", and a typo in a settings file must not do that.
+fn cmd_hook(mut args: Args) {
+    let agent = args.positional();
+    match agent.as_deref().and_then(OsStr::to_str) {
+        Some("claude") => {
+            let mut input = Vec::new();
+            // Hook input is a small JSON object. The limit is against a caller gone wrong.
+            let _ = std::io::stdin()
+                .take(8 * 1024 * 1024)
+                .read_to_end(&mut input);
+            hook::claude(&input);
+        }
+        other => eprintln!(
+            "wt-guard: unknown hook '{}'; the only one so far is `wt-guard hook claude`",
+            other.unwrap_or("")
+        ),
+    }
 }
 
 fn cmd_ls(mut args: Args) -> std::result::Result<(), Failure> {
@@ -214,7 +256,12 @@ fn cmd_ls(mut args: Args) -> std::result::Result<(), Failure> {
     }
     let now = util::now_secs();
     let root = wt.repo_root();
-    let mut rows = vec![["ID", "WHEN", "WORKTREE", "TRIGGER", "FILES", "STATUS"].map(String::from)];
+    let mut rows = vec![
+        [
+            "ID", "WHEN", "WORKTREE", "TRIGGER", "FILES", "IGNORED", "STATUS",
+        ]
+        .map(String::from),
+    ];
     for r in &records {
         rows.push([
             r.id(),
@@ -224,6 +271,7 @@ fn cmd_ls(mut args: Args) -> std::result::Result<(), Failure> {
                 .unwrap_or_else(|| r.slug.clone()),
             r.trailer("Trigger").unwrap_or("-").to_string(),
             r.trailer("Changed").unwrap_or("-").to_string(),
+            r.trailer("Vault-Files").unwrap_or("-").to_string(),
             if r.worktree_present() {
                 "present"
             } else {
@@ -232,7 +280,7 @@ fn cmd_ls(mut args: Args) -> std::result::Result<(), Failure> {
             .to_string(),
         ]);
     }
-    let mut widths = [0usize; 6];
+    let mut widths = [0usize; 7];
     for row in &rows {
         for (w, cell) in widths.iter_mut().zip(row) {
             *w = (*w).max(cell.chars().count());
@@ -257,7 +305,7 @@ fn json_record(r: &Record) -> String {
             .unwrap_or(0)
     };
     format!(
-        "{{\"id\":{},\"commit\":{},\"ref\":{},\"time\":{},\"worktree\":{},\"worktree_present\":{},\"branch\":{},\"head\":{},\"trigger\":{},\"changed\":{},\"skipped\":{},\"index_state\":{}}}",
+        "{{\"id\":{},\"commit\":{},\"ref\":{},\"time\":{},\"worktree\":{},\"worktree_present\":{},\"branch\":{},\"head\":{},\"trigger\":{},\"changed\":{},\"skipped\":{},\"ignored_saved\":{},\"ignored_left_out\":{},\"index_state\":{}}}",
         util::json_string(&r.id()),
         util::json_string(&r.commit),
         util::json_string(&r.refname),
@@ -269,6 +317,8 @@ fn json_record(r: &Record) -> String {
         text("Trigger"),
         number("Changed"),
         number("Skipped"),
+        number("Vault-Files"),
+        number("Vault-Left"),
         text("Index-State"),
     )
 }
@@ -323,12 +373,46 @@ fn cmd_show(mut args: Args) -> std::result::Result<(), Failure> {
             println!("  {line}");
         }
     }
+    if let Some(id) = r.trailer("Vault") {
+        show_ignored(&wt, id, &field("Vault-Files"));
+    }
     for line in r.section("Notes:") {
         println!("\nnote: {line}");
     }
     println!("\nrestore:  wt-guard restore {} --to DIR", r.id());
     println!("or, with plain git:  git worktree add DIR {}", r.commit);
     Ok(())
+}
+
+/// The ignored files a snapshot saved to the vault, and the ones it left out.
+fn show_ignored(wt: &Worktree, id: &str, saved: &str) {
+    let manifest = wt.state_dir().and_then(|state| Vault::at(&state).load(id));
+    match manifest {
+        Ok(Some(manifest)) => {
+            println!("\nignored files saved ({}):", manifest.items.len());
+            for item in &manifest.items {
+                let path = String::from_utf8_lossy(item.path());
+                match item {
+                    vault::Item::File { size, mode, .. } => {
+                        println!("  {path}  ({}, mode {mode:o})", vault::human(*size));
+                    }
+                    vault::Item::Link { target, .. } => {
+                        println!("  {path} -> {}", String::from_utf8_lossy(target));
+                    }
+                }
+            }
+            if !manifest.left.is_empty() {
+                println!("\nignored, not saved:");
+                for left in &manifest.left {
+                    println!("  {left}");
+                }
+            }
+        }
+        Ok(None) => {
+            println!("\nignored files: {saved} were saved, but the vault is not on this machine")
+        }
+        Err(e) => println!("\nignored files: the vault cannot be read ({e})"),
+    }
 }
 
 fn cmd_restore(mut args: Args) -> std::result::Result<(), Failure> {

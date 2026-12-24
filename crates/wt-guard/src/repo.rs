@@ -83,6 +83,16 @@ impl Worktree {
         Ok(dir)
     }
 
+    /// The top of every worktree of this repository, this one included.
+    pub fn all_worktrees(&self) -> Result<Vec<PathBuf>> {
+        let out = self.git().run(["worktree", "list", "--porcelain", "-z"])?;
+        Ok(out
+            .split(|b| *b == 0)
+            .filter_map(|field| field.strip_prefix(b"worktree "))
+            .map(|path| PathBuf::from(OsStr::from_bytes(path)))
+            .collect())
+    }
+
     /// The directory that holds the main checkout, for showing short paths.
     pub fn repo_root(&self) -> Option<&Path> {
         if self.common_dir.file_name() == Some(OsStr::new(".git")) {

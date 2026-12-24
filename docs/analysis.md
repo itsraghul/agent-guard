@@ -177,7 +177,7 @@ What the two tools share in practice is small: parsing each agent's hook payload
 | # | Decision | Recommendation |
 |---|---|---|
 | D1 | Names. `agentscope` collides (4.4). `wt-guard`, `agent-session` and the repo name `agent-guard` are unchecked | Rename agentscope before v0.1. Check crates.io, Homebrew and a domain for each candidate; I did not send the names to any registry |
-| D2 | Vault policy. The spec saves ignored files that match an allowlist | Save every ignored file under the size caps except known heavy directories, allowlist first, and show what was skipped in `wt-guard ls`. The spec's own lesson from Poo issue #26 is that trust breaks when ignored data disappears, and an allowlist cannot know every project's scratch directory |
+| D2 | Vault policy. The spec saves ignored files that match an allowlist | Save every ignored file under the size caps except known heavy directories, allowlist first, and show what was skipped in `wt-guard ls`. **Decided 2026-12-24 and built this way**; the list of what was left out is in `wt-guard show`, and `ls` has the count of saved files. The spec's own lesson from Poo issue #26 is that trust breaks when ignored data disappears, and an allowlist cannot know every project's scratch directory |
 | D3 | Nested repositories and submodules (W4, W5) | MVP: never let them break a snapshot, and report them as not captured. v0.2: bundle capture |
 | D4 | `WorktreeCreate` and `WorktreeRemove` hooks | Leave them out of v0.1 (section 3) |
 | D5 | agentscope launcher topology (4.3) | Exec plus detached monitor |

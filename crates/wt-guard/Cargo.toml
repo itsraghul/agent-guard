@@ -9,3 +9,5 @@ publish.workspace = true
 
 [dependencies]
 agent-session = { path = "../session" }
+# Parses what Claude Code sends a hook on standard input. No derive macros, so no proc-macro crates.
+serde_json = { version = "1", default-features = false, features = ["std"] }

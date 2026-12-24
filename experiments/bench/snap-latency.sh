@@ -64,4 +64,29 @@ ONCE_LABEL="first snapshot after the 3,000 files appear" once snap
 bench "one file edited since the last snapshot" edit_and_snap
 bench "nothing changed (dedupe path)" snap
 
+echo "-- ignored files: .env, 200 files in results/, a node_modules of 20,000 files"
+python3 - "$R" <<'PY'
+import os, sys
+root = sys.argv[1]
+with open(os.path.join(root, ".gitignore"), "w") as fh: fh.write(".env\nresults/\nnode_modules/\n")
+with open(os.path.join(root, ".env"), "w") as fh: fh.write("API_KEY=bench\n")
+os.makedirs(os.path.join(root, "results"), exist_ok=True)
+for u in range(200):
+    with open(os.path.join(root, "results", f"run-{u:03d}.csv"), "w") as fh: fh.write(f"run {u}\n" + "z" * 4000 + "\n")
+for d in range(200):
+    p = os.path.join(root, "node_modules", f"pkg{d:03d}", "lib"); os.makedirs(p, exist_ok=True)
+    for f in range(100):
+        with open(os.path.join(p, f"m{f:03d}.js"), "w") as fh: fh.write(f"module.exports = {f}\n")
+PY
+edit_no_vault()     { printf 'x\n' >>src/d000/m0000/f001.txt; "$WTG" snap --quiet --no-vault; }
+edit_env_and_snap() { printf 'x\n' >>.env; "$WTG" snap --quiet; }
+ONCE_LABEL="first snapshot with them (201 files copied and hashed)" once snap
+bench "one file edited, ignored files hashed again each time" edit_and_snap
+sleep 3   # from here the ignored files count as at rest, and their hashes are reused
+ONCE_LABEL="one file edited (remembers the hashes)" once edit_and_snap
+bench "one file edited, ignored files unchanged" edit_and_snap
+bench "the same without the vault (--no-vault)" edit_no_vault
+bench "nothing changed (dedupe path)" snap
+bench "only .env edited" edit_env_and_snap
+
 note "snapshots kept: $(git for-each-ref refs/agent-backup | wc -l | tr -d " ")"

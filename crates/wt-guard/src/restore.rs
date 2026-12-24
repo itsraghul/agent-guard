@@ -2,11 +2,15 @@
 //!
 //! Restore only ever writes into a directory that is new or empty. It never changes an
 //! existing worktree, so it cannot overwrite newer work.
+//!
+//! Ignored files come back from the vault after the worktree itself. A problem there is
+//! reported and does not undo the rest: what git held is restored either way.
 
 use crate::error::{Context, Result, bail};
 use crate::git::Git;
 use crate::repo::Worktree;
 use crate::store::Record;
+use crate::vault::Vault;
 use std::ffi::OsString;
 use std::path::{Component, Path, PathBuf};
 
@@ -53,6 +57,11 @@ pub fn restore(repo: &Worktree, rec: &Record, opts: &Options) -> Result<Vec<Stri
             },
             format!("would: create branch {branch}"),
         ];
+        if let Some(files) = rec.trailer("Vault-Files").filter(|n| *n != "0") {
+            lines.push(format!(
+                "would: copy {files} ignored file(s) from the vault"
+            ));
+        }
         lines.extend(notes);
         return Ok(lines);
     }
@@ -92,8 +101,54 @@ pub fn restore(repo: &Worktree, rec: &Record, opts: &Options) -> Result<Vec<Stri
         rec.id(),
         to.display()
     )];
+    lines.extend(ignored_files(repo, &git, rec, &to));
     lines.extend(notes);
     Ok(lines)
+}
+
+/// Brings back the ignored files the snapshot saved, and says what happened to them.
+fn ignored_files(repo: &Worktree, git: &Git, rec: &Record, to: &Path) -> Vec<String> {
+    let Some(id) = rec.trailer("Vault") else {
+        return Vec::new();
+    };
+    let saved = rec.trailer("Vault-Files").unwrap_or("0");
+    let mut lines = Vec::new();
+    let outcome = repo.state_dir().and_then(|state| {
+        let vault = Vault::at(&state);
+        match vault.load(id)? {
+            Some(manifest) => vault.restore(git, &manifest, to).map(Some),
+            None => Ok(None),
+        }
+    });
+    match outcome {
+        Ok(Some(done)) => {
+            if done.written > 0 {
+                lines.push(format!(
+                    "restored {} ignored file(s) from the vault",
+                    done.written
+                ));
+            }
+            if done.present > 0 {
+                lines.push(format!(
+                    "note: {} ignored path(s) were already in place and were left as they are",
+                    done.present
+                ));
+            }
+            lines.extend(done.problems.into_iter().map(|p| format!("note: {p}")));
+        }
+        Ok(None) if saved != "0" => lines.push(format!(
+            "note: {saved} ignored file(s) were saved with this snapshot, but its vault is not on this machine; they are not restored"
+        )),
+        Ok(None) => {}
+        Err(e) => lines.push(format!("note: ignored files were not restored: {e}")),
+    }
+    if let Some(left) = rec.trailer("Vault-Left").filter(|n| *n != "0") {
+        lines.push(format!(
+            "note: {left} ignored path(s) were not saved; see `wt-guard show {}`",
+            rec.id()
+        ));
+    }
+    lines
 }
 
 fn caveats(rec: &Record, has_head: bool, index_state: &str) -> Vec<String> {

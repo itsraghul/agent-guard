@@ -11,10 +11,11 @@ Not released, and not ready to rely on yet.
 
 | | |
 |---|---|
-| wt-guard `snap`, `ls`, `show`, `restore` | Work, with 55 tests against real repositories. macOS only so far |
-| Saving gitignored files such as `.env` | Not built |
-| Automatic snapshots: Claude Code hooks, timer, `init` | Not built. Today a snapshot happens when you run `wt-guard snap` |
-| Retention | Not built. Snapshots accumulate until you delete their refs |
+| wt-guard `snap`, `ls`, `show`, `restore` | Work, with 97 tests, 71 of them against real repositories. macOS only so far |
+| Saving gitignored files such as `.env` | Works. Copies are kept outside git, on this machine only |
+| Automatic snapshots from Claude Code | Works through `wt-guard hook claude`. You add the settings yourself, see below |
+| Timer, and `init` to install the settings | Not built |
+| Retention | Not built. Snapshots accumulate until you delete their refs, and saved copies of ignored files are never removed |
 | agentscope | A stub that prints "not implemented yet" |
 
 [docs/plan.md](docs/plan.md) section 3.1 has the detail.
@@ -29,26 +30,73 @@ The binary is `target/release/wt-guard`. Run it inside any worktree:
 
 ```
 $ wt-guard snap
-snapshot s_3352606: 3 changed file(s) in /work/fix-login
+snapshot s_93e875e: 2 changed file(s) in /work/fix-cart
+  ignored files: 2 saved, 1 left out (`wt-guard show s_93e875e` lists them)
 ```
 
-A snapshot holds every tracked file as it is on disk, every untracked file that is not ignored, and what was staged. It does not touch your index, your working tree or your stash. When the worktree and its branch are gone:
+A snapshot holds every tracked file as it is on disk, every untracked file, what was staged, and the gitignored files (see below). It does not touch your index, your working tree or your stash. When the worktree and its branch are gone:
 
 ```
 $ wt-guard ls
-ID         WHEN      WORKTREE         TRIGGER  FILES  STATUS
-s_3352606  just now  /work/fix-login  manual   3      worktree MISSING
+ID         WHEN      WORKTREE        TRIGGER  FILES  IGNORED  STATUS
+s_93e875e  just now  /work/fix-cart  manual   2      2        worktree MISSING
 
-$ wt-guard restore s_3352606 --to ../fix-login-back
-restored s_3352606 to /work/fix-login-back (branch wt-restored/fix-login)
+$ wt-guard restore s_93e875e --to ../fix-cart
+restored s_93e875e to /work/fix-cart (branch wt-restored/fix-cart)
+restored 2 ignored file(s) from the vault
+note: 1 ignored path(s) were not saved; see `wt-guard show s_93e875e`
 
-$ git -C ../fix-login-back status --short
+$ git -C ../fix-cart status --short
  M main.rs
-AM plan.txt
 ?? todo.txt
 ```
 
 `wt-guard show ID` lists what a snapshot holds and what it left out. `restore --dry-run` prints the steps without doing them.
+
+### Gitignored files
+
+Files such as `.env` are ignored on purpose, so git cannot bring them back. `snap` copies them to a vault and `restore` puts them back with their permissions:
+
+```
+$ wt-guard show s_93e875e
+...
+ignored files saved (2):
+  .env  (24 bytes, mode 600)
+  results/run-12.csv  (4 bytes, mode 644)
+
+ignored, not saved:
+  heavy directory: node_modules/
+```
+
+- **What is saved:** every ignored file, up to 5 MiB per file, 50 MiB and 2,000 files per snapshot. When a limit is reached, `.env`, `.env.*` and `*.local` files go in first.
+- **What is not:** directories that are rebuilt from other files, such as `node_modules`, `target`, `dist`, `build`, `.next`, `.venv` and `DerivedData` ([vault.rs](crates/wt-guard/src/vault.rs) has the list). They are never read, only named. So is any ignored directory with more than 2,000 files.
+- **Where it goes:** `~/.local/state/wt-guard/repos/<repo>/vault/`, readable by you only. Never into git: snapshot refs can be pushed, and a secret must not travel with them. The cost is that these copies exist on this machine only. A snapshot restored elsewhere, or after the vault is deleted, comes back without them and says so.
+- **On restore:** each copy is checked against its recorded hash first, and a file that is already in place is never overwritten.
+- `wt-guard snap --no-vault` skips all of this.
+
+### Automatic snapshots with Claude Code
+
+`wt-guard hook claude` is a command for Claude Code's hooks. Merge this into the `hooks` part of `~/.claude/settings.json`, with the full path to the binary if it is not on your `PATH`:
+
+```json
+{
+  "hooks": {
+    "SessionStart": [{ "hooks": [{ "type": "command", "command": "wt-guard hook claude", "async": true }] }],
+    "PreToolUse": [{ "matcher": "Bash", "hooks": [{ "type": "command", "command": "wt-guard hook claude", "timeout": 15 }] }],
+    "Stop": [{ "hooks": [{ "type": "command", "command": "wt-guard hook claude", "async": true }] }],
+    "SubagentStop": [{ "hooks": [{ "type": "command", "command": "wt-guard hook claude", "async": true }] }],
+    "SessionEnd": [{ "hooks": [{ "type": "command", "command": "wt-guard hook claude", "timeout": 15 }] }]
+  }
+}
+```
+
+The `timeout` on `SessionEnd` matters: without one, Claude Code gives all `SessionEnd` hooks 1.5 seconds together.
+
+- **At the start and end of a session and after every turn** it snapshots the worktree the session is in. If nothing changed, nothing is added.
+- **Before a destructive shell command** it snapshots the worktree the command runs in and every worktree the command could delete. Those commands are `rm -r`, `find -delete`, `git clean`, `git reset --hard`, `git worktree remove` and `prune`, `git rm -r`, `git stash -u`, and the forms of `git checkout`, `git switch` and `git restore` that discard changes. Any other command is let through in a few milliseconds.
+- **It never blocks the agent.** It always exits 0, prints nothing, and gives up after 10 seconds when the agent is waiting. What it did, and any error, is in `~/.local/state/wt-guard/hook.log`.
+
+It does not see a path held in a variable (`rm -rf "$DIR"`), a script that deletes, or cleanup that Claude Code does itself, such as the "Remove worktree" choice on exit. The snapshots taken after each turn are the cover for those. It also cannot help when the main repository itself is deleted, because the snapshots are inside it.
 
 ### Without wt-guard
 
@@ -68,7 +116,7 @@ git worktree add ../recovered <commit>
 
 Each of these is named in the output of `snap` and in `show`, never dropped quietly:
 
-- Gitignored files, until the vault is built.
+- Gitignored files in heavy directories or over the vault's limits, as described above.
 - A git repository nested inside the worktree that the outer repository does not track. Its files and its commits are not saved.
 - Untracked files over 50 MB (`--max-file-mb` changes the limit). Stage the file and it is saved whatever its size.
 - Files that cannot be read, sockets and FIFOs, and the few paths git refuses to store.
@@ -90,7 +138,7 @@ A snapshot taken in the middle of a conflicted merge keeps the files with their 
 
 ## Build and check
 
-Needs Rust 1.89 or newer and git. There are no other dependencies.
+Needs Rust 1.89 or newer and git. The only external crate is `serde_json`.
 
 ```bash
 cargo test

@@ -1,0 +1,6 @@
+wt-guard hook claude, 50000 tracked files, load 13.1
+harmless Bash command                                      median      4 ms   worst    530 ms   (30 runs)
+SessionStart, first snapshot of the worktree               median    808 ms   worst    808 ms   (1 runs)
+Stop, nothing changed                                      median    200 ms   worst    718 ms   (15 runs)
+rm -rf build, one file edited                              median    226 ms   worst    319 ms   (15 runs)
+git worktree remove, both worktrees edited                 median    261 ms   worst    333 ms   (15 runs)

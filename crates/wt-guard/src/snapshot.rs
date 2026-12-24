@@ -10,6 +10,7 @@ use crate::repo::Worktree;
 use crate::shadow::{self, Shadow, with_suffix};
 use crate::store;
 use crate::util::{fingerprint, since_epoch, utc_stamp_micros};
+use crate::vault::{self, Vault};
 use std::ffi::OsStr;
 use std::fmt;
 use std::fs::{self, File, OpenOptions, TryLockError};
@@ -27,6 +28,13 @@ pub struct Options {
     pub max_file_bytes: u64,
     /// Take the snapshot even when nothing changed since the last one.
     pub force: bool,
+    /// Save gitignored files to the vault. `None` saves none.
+    pub vault: Option<vault::Limits>,
+    /// The agent session that asked, when a hook knows it. Recorded as the `Session` trailer.
+    pub session: Option<String>,
+    /// A line for the snapshot's notes, such as why a hook took it. It is not part of what
+    /// makes two snapshots differ.
+    pub note: Option<String>,
 }
 
 #[derive(Debug)]
@@ -50,6 +58,8 @@ pub struct Created {
     pub skipped: Vec<Skipped>,
     pub index_state: IndexState,
     pub notes: Vec<String>,
+    /// Ignored files: how many were saved to the vault and how many paths were left out.
+    pub vault: Option<(usize, usize)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -146,7 +156,13 @@ pub fn snapshot(wt: &Worktree, opts: &Options) -> Result<Outcome> {
     // Listing untracked files while `git add -u` rewrites the shadow is sound: git replaces an
     // index by rename, so the listing reads one whole version, and `add -u` only updates or
     // drops entries, which never changes which files on disk count as untracked.
-    let (head, branch, index, last, listed) = thread::scope(|scope| -> Result<_> {
+    let (head, branch, index, last, listed, ignored) = thread::scope(|scope| -> Result<_> {
+        // Ignored paths are listed against the real index, read-only: what counts as ignored
+        // is the user's view, and it must not depend on what the shadow has picked up.
+        let ignored = scope.spawn(|| match &opts.vault {
+            Some(_) => git.exec(IGNORED, None).map(Some),
+            None => Ok(None),
+        });
         let head = scope.spawn(|| head_and_branch(&git));
         let index = scope.spawn(|| index_tree(wt, &git, &state));
         let last = scope.spawn(|| store::last_for_slug(&git, &wt.slug));
@@ -158,7 +174,8 @@ pub fn snapshot(wt: &Worktree, opts: &Options) -> Result<Outcome> {
             _ => list_untracked(&sgit)?,
         };
         let (head, branch) = join(head)?;
-        Ok((head, branch, join(index)?, join(last)?, listed))
+        let ignored = join(ignored)?;
+        Ok((head, branch, join(index)?, join(last)?, listed, ignored))
     })?;
     let (accepted, mut skipped) = classify(&wt.top, &listed, opts.max_file_bytes);
     add_paths(&sgit, &accepted, &mut skipped, &mut notes)?;
@@ -171,6 +188,28 @@ pub fn snapshot(wt: &Worktree, opts: &Options) -> Result<Outcome> {
     skipped.sort();
     skipped.dedup();
 
+    // The vault never stops a snapshot: what git holds is saved either way, and the message
+    // says that the ignored files are not.
+    let saved = match (&opts.vault, ignored) {
+        (Some(limits), Some(out)) if out.ok => {
+            match Vault::at(&state).save(&git, &wt.top, &wt.slug, &out.stdout, limits) {
+                Ok(saved) => saved,
+                Err(e) => {
+                    notes.push(format!("ignored files were not saved: {e}"));
+                    None
+                }
+            }
+        }
+        (Some(_), Some(out)) => {
+            notes.push(format!(
+                "ignored files were not saved: {}",
+                out.error_line()
+            ));
+            None
+        }
+        _ => None,
+    };
+
     let key = dedupe_key(
         head.as_deref(),
         branch.as_deref(),
@@ -178,6 +217,7 @@ pub fn snapshot(wt: &Worktree, opts: &Options) -> Result<Outcome> {
         &work_tree,
         &progress,
         &skipped,
+        saved.as_ref().map(|s| s.id.as_str()),
     );
     if !opts.force
         && let Some(last) = &last
@@ -204,6 +244,7 @@ pub fn snapshot(wt: &Worktree, opts: &Options) -> Result<Outcome> {
         Ok((index_commit, join(changed)?, join(ahead)?))
     })?;
 
+    notes.extend(opts.note.clone());
     let mut message = format!("wt-guard: snapshot of {}\n", wt.slug);
     if !skipped.is_empty() {
         message.push_str("\nNot captured:\n");
@@ -230,14 +271,22 @@ pub fn snapshot(wt: &Worktree, opts: &Options) -> Result<Outcome> {
         trailer("In-Progress", &progress.labels.join(","));
     }
     trailer("Trigger", &opts.trigger);
-    if let Some(session) = std::env::var_os("AGENTSCOPE_SESSION") {
-        trailer("Session", &session.to_string_lossy());
+    let session = opts.session.clone().or_else(|| {
+        std::env::var_os("AGENTSCOPE_SESSION").map(|s| s.to_string_lossy().into_owned())
+    });
+    if let Some(session) = &session {
+        trailer("Session", session);
     }
     if let Some(ahead) = &ahead {
         trailer("Ahead", ahead);
     }
     trailer("Changed", &changed.to_string());
     trailer("Skipped", &skipped.len().to_string());
+    if let Some(saved) = &saved {
+        trailer("Vault", &saved.id);
+        trailer("Vault-Files", &saved.manifest.items.len().to_string());
+        trailer("Vault-Left", &saved.manifest.left.len().to_string());
+    }
     trailer("Wt-Guard-Key", &key);
 
     let mut args = vec![
@@ -280,8 +329,20 @@ pub fn snapshot(wt: &Worktree, opts: &Options) -> Result<Outcome> {
         skipped,
         index_state: index.state,
         notes,
+        vault: saved.map(|s| (s.manifest.items.len(), s.manifest.left.len())),
     }))
 }
+
+/// Ignored paths, with a directory in which everything is ignored as one entry. Without
+/// `--directory` a `node_modules` alone is tens of thousands of lines (experiment E6).
+const IGNORED: [&str; 6] = [
+    "ls-files",
+    "-z",
+    "--others",
+    "--ignored",
+    "--exclude-standard",
+    "--directory",
+];
 
 /// Waits for a step that ran beside the others.
 fn join<T>(handle: thread::ScopedJoinHandle<'_, Result<T>>) -> Result<T> {
@@ -655,6 +716,7 @@ fn dedupe_key(
     work_tree: &str,
     progress: &Progress,
     skipped: &[Skipped],
+    vault: Option<&str>,
 ) -> String {
     let index_part = match (&index.tree, &index.unmerged) {
         (Some(tree), _) => tree.clone(),
@@ -669,6 +731,10 @@ fn dedupe_key(
     material.push_str(&format!("state {}\n", progress.labels.join(",")));
     for s in skipped {
         material.push_str(&format!("skip {} {}\n", s.reason.label(), s.path));
+    }
+    // Only when there is one, so a worktree without ignored files keeps the key it had.
+    if let Some(manifest) = vault {
+        material.push_str(&format!("vault {manifest}\n"));
     }
     fingerprint(material.as_bytes())
 }

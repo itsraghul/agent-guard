@@ -24,14 +24,14 @@ The spec estimated 16 to 20 hours for the MVP. The extra is the test harness and
 
 - wt-guard writes to a repository in two places only: new objects, and refs under `refs/agent-backup/`. Shadow indexes, locks and temp files live under `${XDG_STATE_HOME:-~/.local/state}/wt-guard/repos/<repo-id>/`, where `<repo-id>` is a hash of the real path of the common git directory.
 - Refs and the trailers of the snapshot commits are the only record of snapshots. There is no separate journal that could be lost or fall out of step.
-- Every git invocation goes through one function (`git.rs`). It removes the variables that bind git to another repository, index or config (the list `git rev-parse --local-env-vars` prints), sets `GIT_OPTIONAL_LOCKS=0` and wt-guard's own author and committer identity, and forces five settings: `core.hooksPath=/dev/null` so the user's hooks do not run for wt-guard's plumbing, `core.splitIndex=false`, `core.fsmonitor=false`, `core.safecrlf=false` and `commit.gpgSign=false`. `git commit-tree` also gets `--no-gpg-sign`. Timeouts are not built yet; they come with the hook entry in WP6.
+- Every git invocation goes through one function (`git.rs`). It removes the variables that bind git to another repository, index or config (the list `git rev-parse --local-env-vars` prints), sets `GIT_OPTIONAL_LOCKS=0` and wt-guard's own author and committer identity, and forces five settings: `core.hooksPath=/dev/null` so the user's hooks do not run for wt-guard's plumbing, `core.splitIndex=false`, `core.fsmonitor=false`, `core.safecrlf=false` and `commit.gpgSign=false`. `git commit-tree` also gets `--no-gpg-sign`. Single git calls have no timeout; a hook has one time budget for all its work.
 - wt-guard never deletes user data and never writes to the real index or the working tree, except in `restore`, and there only into a directory that is new or empty.
 - Anything a snapshot leaves out is named in its output and in the snapshot's message. Nothing is dropped without a word.
-- A hook never fails the agent. Any internal error exits 0 and is written to a log file. The only non-zero exit is a deny the user opted into. (WP6, not built.)
+- A hook never fails the agent. Any internal error exits 0 and is written to a log file. It also prints nothing, because what a `SessionStart` hook prints is added to the model's context. (The optional deny is not built.)
 
 ### 2.2 Snapshot algorithm
 
-This replaces spec section 2.7, steps 1 to 8. Steps marked WP4 are designed and not built.
+This replaces spec section 2.7, steps 1 to 8.
 
 1. **Lock** per worktree, without waiting. If the lock is busy, another snapshot is already running, so skip. (The timer will wait up to 2 s; WP7.)
 2. **State.** In-progress operations (`MERGE_HEAD`, `CHERRY_PICK_HEAD`, `REVERT_HEAD`, rebase directories, bisect) and the commits they need. Sparse checkout counts as on when `info/sparse-checkout` exists and `core.sparseCheckout` is true.
@@ -45,10 +45,10 @@ This replaces spec section 2.7, steps 1 to 8. Steps marked WP4 are designed and 
 5. **Sort the unknown paths.** An entry ending in `/` is a nested repository; a socket, FIFO or device is a special file; a file over `--max-file-mb` (default 50) is too large; a file that cannot be opened is unreadable. Those are skipped and recorded. The rest go to one `git update-index --add --remove --replace -z --stdin`. If git refuses the batch, it is halved until the refused paths stand alone. Git also leaves out paths it considers unsafe (a symlink named `.gitmodules`, for one) with a line on standard error and a zero exit; those lines are read and the paths recorded as refused.
 6. `git write-tree` on the shadow gives **W**.
 7. **Staged-only pass.** Paths that are in I and not in W are added to the shadow, and W is written again. This catches an ignored file staged with `git add -f` and a large file the user chose to stage.
-8. **Vault manifest** (WP4). `git ls-files -z --others --ignored --exclude-standard --directory`. Drop collapsed directories that match the exclude list, walk the others, apply the vault policy and caps, and hash each selected file. Reuse the previous hash when size, modification time and inode are unchanged.
-9. **Dedupe.** The key is a 128-bit fingerprint of HEAD, branch, I (or the unmerged listing), W, the in-progress state and the skipped list, and later the vault manifest. It is stored as the `Wt-Guard-Key` trailer. If it equals the key of the last snapshot, stop here, unless `--force` was given.
-10. **Vault copy** (WP4) into `…/vault/<snap-id>/` with mode 0700: clone or reflink when the volume allows, otherwise copy.
-11. **Commits.** `I_c = commit-tree I -p HEAD`, with `MERGE_HEAD` and similar as extra parents of `I_c` so the other side of an operation stays reachable. Without an I, `I_c` carries HEAD's tree and the `Index-State` trailer says why. The count of changed files and the count of commits ahead of upstream are computed beside it. Then `S = commit-tree W -p HEAD -p I_c`. S never gets a third parent, because `git stash` would read it as untracked files. S's message lists what was not captured, then the trailers: `Wt-Guard-Version`, `Worktree`, `Branch`, `Head`, `Index`, `Index-State`, `In-Progress`, `Trigger`, `Session`, `Ahead`, `Changed`, `Skipped`, `Wt-Guard-Key`.
+8. **Vault.** `git ls-files -z --others --ignored --exclude-standard --directory` against the real index, read-only; it runs beside step 4. Paths inside a heavy directory (`node_modules`, `target` and the like) are recorded and never walked. Other ignored directories are walked, and one with more than 2,000 files is left out whole. Limits: 5 MiB per file, 50 MiB and 2,000 files per snapshot, with `.env`, `.env.*` and `*.local` taken first. Each file is copied into the vault's `tmp/`, the copies are hashed in one `git hash-object --no-filters --stdin-paths` call, and each copy is renamed to `objects/<id>` unless that content is already there. So what is stored under an id is what was hashed, and the same content is stored once across snapshots and worktrees. A file whose size, modification time, change time and inode all match the last hashing is not copied again, provided it had been at rest for two seconds when it was hashed. A symlink is stored as its target. The result is a manifest (path, mode, size, id, and every path left out with the reason), written to `manifests/<fingerprint>`. A failure here adds a note to the snapshot and does not stop it.
+9. **Dedupe.** The key is a 128-bit fingerprint of HEAD, branch, I (or the unmerged listing), W, the in-progress state, the skipped list and the vault manifest's fingerprint. It is stored as the `Wt-Guard-Key` trailer. If it equals the key of the last snapshot, stop here, unless `--force` was given.
+10. (Folded into step 8. The copy happens before the dedupe check, because the stored copy is what gets hashed. An unchanged file costs one `stat`.)
+11. **Commits.** `I_c = commit-tree I -p HEAD`, with `MERGE_HEAD` and similar as extra parents of `I_c` so the other side of an operation stays reachable. Without an I, `I_c` carries HEAD's tree and the `Index-State` trailer says why. The count of changed files and the count of commits ahead of upstream are computed beside it. Then `S = commit-tree W -p HEAD -p I_c`. S never gets a third parent, because `git stash` would read it as untracked files. S's message lists what was not captured, then the trailers: `Wt-Guard-Version`, `Worktree`, `Branch`, `Head`, `Index`, `Index-State`, `In-Progress`, `Trigger`, `Session`, `Ahead`, `Changed`, `Skipped`, `Vault`, `Vault-Files`, `Vault-Left`, `Wt-Guard-Key`.
 12. **Ref.** `git update-ref refs/agent-backup/<wt-slug>/<UTC time with microseconds>-<short id> S`, created only if absent. The microseconds keep several snapshots taken within one second in order. If S is the very commit the last snapshot already points at, no second ref is made.
 
 The parent order in step 11 is the same as a stash commit's. That is why `git stash apply <S>` and `git worktree add <dir> <S>` restore a snapshot without wt-guard (experiment E3f, and a test).
@@ -61,7 +61,7 @@ Verified in experiment E2a.
 2. `git worktree add --detach --no-checkout <to> <S^1>`. For a snapshot taken on an unborn HEAD, create an orphan worktree.
 3. `git read-tree -u --reset S^{tree}` puts W in the working tree.
 4. `git read-tree I_c^{tree}` puts the index back to its staged state without touching files.
-5. Copy the vault files, checking each hash, and never replacing an existing file that differs.
+5. Copy the vault files. Every stored file the manifest names is hashed again first, and one that does not match its id is reported and not restored. A path that already exists in the new worktree is left alone. A path that would land outside the worktree, inside `.git`, or behind a symlink is refused. A manifest that is not on this machine is a note, not an error.
 6. Create branch `wt-restored/<name>`, or check out the original branch with `--branch` when it still exists at `S^1` and is not checked out elsewhere.
 7. Print what was restored and what the snapshot had skipped: nested repositories, large files, and merge state.
 
@@ -74,8 +74,8 @@ Verified in experiment E2a.
 | Timer, every 10 minutes | `wt-guard snap --all` over the registry | The only cover for cleanup that runs inside a vendor's process. A launchd agent on macOS, a systemd user timer on Linux |
 | Claude `SessionStart` | Background (`"async": true`) | Seeds the shadow index so later snapshots are fast; registers the repository |
 | Claude `Stop`, `SubagentStop` | Background | One snapshot per agent turn |
-| Claude `SessionEnd` | Foreground, short | Last chance before exit cleanup |
-| Claude `PreToolUse` on Bash | Foreground, when the command matches the destructive list | Snapshots the worktree containing the working directory, plus every registered worktree whose path or parent directory appears in the command. May wait up to 10 s, because the command about to run destroys data |
+| Claude `SessionEnd` | Foreground, with its own `timeout` | Last chance before exit cleanup. Also the cover for a background `Stop` hook that Claude Code cuts off while exiting. Without a `timeout` in the settings, all `SessionEnd` hooks share 1.5 s |
+| Claude `PreToolUse` on Bash | Foreground, when the command matches the destructive list | Snapshots the worktree containing the working directory, plus every worktree the command names or, for a command that deletes directories, that lies under a directory it names. No registry is needed: worktrees come from `git worktree list` of each repository the command touches. May take up to 10 s, because the command about to run destroys data |
 
 A repository is registered the first time a hook fires in it or `wt-guard snap` runs in it. `wt-guard repos` lists and removes entries.
 
@@ -87,6 +87,9 @@ crates/wt-guard/src/
   git.rs        the only code that starts git: which binary, environment, identity, forced config
   repo.rs       worktree discovery, slugs, state paths
   shadow.rs     shadow index: seed, normalise flags, discard rules
+  hook.rs       `hook claude`: input, which worktrees to snapshot, time budget, log
+  danger.rs     which shell commands can destroy work, and the paths they name
+  vault.rs      ignored files: what to save, limits, content store, manifest, restore
   snapshot.rs   the algorithm in 2.2
   store.rs      reading snapshots back from refs and trailers
   restore.rs    the flow in 2.3
@@ -96,17 +99,17 @@ crates/wt-guard/tests/
   common/       throwaway repositories, a sealed environment, the real git and the real binary
   snapshot.rs   31 tests
   restore.rs    11 tests
+  vault.rs      16 tests
+  hook.rs       13 tests, with recorded Claude Code input in fixtures/claude
 crates/session/src/
   lib.rs        state paths; later session ids and hook payload types shared with agentscope
 
 Not built yet:
-  vault.rs        policy, manifest, clone or copy (WP4)
-  hook/claude.rs  payload parsing, destructive-command matcher, optional deny (WP6)
   registry.rs     registered repositories (WP7)
   init.rs         settings merge with a diff preview; timer units (WP7)
 ```
 
-The workspace has no external crates so far. Argument parsing, JSON output, UTC dates, name hashes and file locks (in the standard library since Rust 1.89) are small hand-written pieces. I did that so the first slice would build without downloading anything I had not asked you about. It stops being the better choice at WP6, which has to parse JSON from Claude Code, and at WP4 and WP7, which read a config file: `serde_json` and `toml` are the candidates, and `clap` if the hand-written argument parser grows. Git is always the installed `git` binary, never a library, so behaviour matches what the user's own git does.
+`serde_json` (without its derive macros) is the only external crate, added for hook input. Argument parsing, JSON output, UTC dates, name hashes and file locks (in the standard library since Rust 1.89) are small hand-written pieces. I did that so the first slice would build without downloading anything I had not asked you about. `toml` is the candidate when a config file is added, and `clap` if the hand-written argument parser grows. Git is always the installed `git` binary, never a library, so behaviour matches what the user's own git does.
 
 ## 3. wt-guard MVP: work packages
 
@@ -128,19 +131,28 @@ Each package is done when its tests pass on macOS and Linux. The experiment scri
 
 | WP | State |
 |---|---|
-| WP0 test harness | Done. 55 tests under `cargo test`: 13 unit, 42 against real repositories. No CI yet, because the repository has no remote. macOS only so far |
+| WP0 test harness | Done. 97 tests under `cargo test`: 26 unit, 71 against real repositories. No CI yet, because the repository has no remote. macOS only so far |
 | WP1 git runner, worktree model | Done |
-| WP2 shadow index, snapshot | Done, without the vault steps |
+| WP2 shadow index, snapshot | Done |
 | WP3 list, show, dedupe | Done. No journal: refs and trailers are the record |
-| WP4 vault | Not started. Gitignored files such as `.env` are not saved yet |
-| WP5 restore | Done, without vault files. `--branch` always creates a new branch; it does not yet check out the original one |
-| WP6, WP7, WP8 | Not started: no hook entry, no timer, no `init`, no packaging |
+| WP4 vault | Done: `vault.rs`, `snap --no-vault`, an IGNORED column in `ls`, saved and left-out files in `show`. Not built: removing vault content (it only grows until retention exists), a config file for the limits and the heavy-directory list, and the spec's warning when `remote.*.mirror` is set |
+| WP5 restore | Done, vault files included. `--branch` always creates a new branch; it does not yet check out the original one |
+| WP6 Claude Code hook | Done: `wt-guard hook claude`. Not built: the optional deny. `SubagentStop` is tested with made-up input only; the other events with recorded input |
+| WP7, WP8 | Not started: no timer, no `init`, no packaging |
 
 To check that the tests guard what they claim to, I took 22 safeguards out of the code one at a time and ran the matching test. 19 have a test that fails without them; two of those tests had to be written or tightened first. Three have none:
 
 - `--replace` in step 5, because `add -u` has normally removed the conflicting entry already.
 - The two no-signing settings. `git commit-tree` in git 2.50 does not sign from config, so they are a precaution against a git that does.
 - Ordering `ls` by ref name instead of commit time. The list arrives sorted by ref name, so the two orders agree in every test I could write.
+
+The vault got the same check: 16 safeguards removed one at a time, 15 with a test that fails without them. Three of those tests had to be written first (a file already in place on restore, and an edit that keeps a file's size and modification time). The one without is the two-second rest before a hash is remembered. It matters on filesystems with one-second timestamps; on APFS the change time, which has nanoseconds and cannot be set back, already catches the edit.
+
+The hook: 12 safeguards removed, all 12 with a failing test. It was also run by a real Claude Code 2.1.334 session, with a local stand-in for the model that asked for `git worktree remove --force`: the worktree was snapshotted before it was removed and restored afterwards with its `.env`. In one of three such runs the background `Stop` hook left no log line; the likely cause is that Claude Code was exiting. Building it exposed a vault bug: temporary names were unique per process, and a hook snapshots several worktrees in one process, so one worktree's ignored files could be lost or saved for another. That is fixed and has a test.
+
+Hook latency on the 50,000-file repository at load 13 (`experiments/bench/hook-latency.sh`), medians: a harmless command 4 ms, nothing changed 200 ms, a destructive command after an edit 226 ms, two edited worktrees 261 ms.
+
+What the vault costs, alternating 15 runs with and without it on the same 50,000-file repository (load average 11 to 12, so every number is higher than in the table below): one file edited with no ignored files, 241 ms against 202 ms; one file edited with a `.env`, 200 ignored result files at rest and a 20,000-file `node_modules`, 180 ms against 158 ms. So 20 to 40 ms, nearly all of it git listing the ignored paths. The first snapshot that sees those 201 files took 572 ms. `experiments/bench/results-2026-12-24-vault-macos-arm64.txt` has the run.
 
 Latency of the release build on a generated 50,000-file repository, on a machine that was busy with other work (load average 7 to 9), median of five runs. `experiments/bench/snap-latency.sh` reproduces it:
 
@@ -156,7 +168,7 @@ Latency of the release build on a generated 50,000-file repository, on a machine
 
 Three changes made the difference: starting the real git binary directly instead of through Apple's launcher (analysis 2.8), running independent git calls at the same time, and dropping three calls. The last two rows are git hashing and writing new files; plain `git add -A` took 1,780 ms for the same 3,000 files. Those cases will not meet a 200 ms budget, and they are why hook-triggered snapshots run in the background.
 
-What the first version of this plan said and the code does differently: no `index.jsonl` journal; no external crates yet; the git runner forces five settings and has no timeouts yet; step 5 uses `update-index --add --remove --replace` and reads git's "Ignoring path" lines; step 7 is new; ref names carry microseconds.
+What the first version of this plan said and the code does differently: no `index.jsonl` journal; one external crate; the git runner forces five settings and has no timeouts of its own; step 5 uses `update-index --add --remove --replace` and reads git's "Ignoring path" lines; step 7 is new; ref names carry microseconds; the vault is one store per repository addressed by content, not a directory per snapshot, and its manifest is tab-separated text, not JSON; ids come from `git hash-object`, not a SHA-256 of our own.
 
 MVP is done when, in addition:
 
