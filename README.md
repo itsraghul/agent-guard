@@ -154,3 +154,7 @@ sh experiments/bench/snap-latency.sh
 ```
 
 The tests and both scripts work in throwaway directories and ignore your git config. The scripts also need python3 and perl.
+
+## Licence
+
+Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or [MIT](LICENSE-MIT), at your option.
