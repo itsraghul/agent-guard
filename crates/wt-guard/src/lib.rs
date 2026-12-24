@@ -1,0 +1,20 @@
+//! wt-guard: worktree insurance.
+//!
+//! Snapshots a git worktree to refs that survive its deletion, and restores one. The design
+//! and the experiments behind it are in `docs/plan.md` and `docs/analysis.md`.
+//!
+//! Rules every module keeps:
+//! - git is started only through [`git::Git`];
+//! - the real index and the working tree are read, never written, except by `restore` into
+//!   a directory that is new or empty;
+//! - inside a repository wt-guard writes objects and refs under `refs/agent-backup/`, and
+//!   nothing else. Its own files live in the state directory.
+
+pub mod error;
+pub mod git;
+pub mod repo;
+pub mod restore;
+pub mod shadow;
+pub mod snapshot;
+pub mod store;
+pub mod util;

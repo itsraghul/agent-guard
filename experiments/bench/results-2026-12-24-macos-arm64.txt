@@ -1,0 +1,16 @@
+
+== wt-guard snap latency, 50000 tracked files (Darwin arm64, git 2.50.1, load 9.15 7.62 7.01) ==
+TIME  overhead of the timer itself (no-op)                       12 8 6 8 7 ms  (median 8)
+TIME  git status --porcelain -uall (for scale)                   429 80 80 83 80 ms  (median 80)
+-- clean tree
+TIME  first snapshot (seeds the shadow index)                    653 ms  (single run)
+TIME  nothing changed (dedupe path)                              122 140 102 107 95 ms  (median 107)
+TIME  one file edited since the last snapshot                    129 150 133 139 142 ms  (median 139)
+-- typical dirty tree: 20 modified, 5 untracked
+TIME  first snapshot after the edits                             206 ms  (single run)
+TIME  one file edited since the last snapshot                    154 157 139 178 153 ms  (median 154)
+-- heavy dirty tree: plus 3,000 untracked files
+TIME  first snapshot after the 3,000 files appear                2220 ms  (single run)
+TIME  one file edited since the last snapshot                    147 146 145 170 150 ms  (median 147)
+TIME  nothing changed (dedupe path)                              115 126 113 107 114 ms  (median 114)
+NOTE  snapshots kept: 18

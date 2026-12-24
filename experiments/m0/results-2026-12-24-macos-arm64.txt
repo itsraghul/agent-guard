@@ -1,0 +1,221 @@
+M0 experiments, 2026-12-24T13:32Z, Darwin arm64, git 2.50.1
+
+== E1 non-interference and content ==
+PASS  real index bytes unchanged
+PASS  real index mtime unchanged
+PASS  git status unchanged
+PASS  .git top-level entries unchanged (no stray lock or temp file)
+PASS  untracked file captured
+PASS  untracked nested file captured
+PASS  unstaged edit captured
+PASS  working-tree version of a staged file is in W
+PASS  staged version is in I
+PASS  deleted file is absent from W
+PASS  ignored .env is not in the snapshot tree
+PASS  symlink stored as a symlink
+PASS  exec bit kept
+PASS  parents are HEAD then the index commit
+PASS  stash list still empty
+
+== E2a git worktree remove --force, branch -D, gc, then restore ==
+PASS  worktree directory is gone
+PASS  snapshot commit survives gc --prune=now
+PASS  unpushed commit of the deleted branch is still reachable
+PASS  status after restore equals status before deletion
+PASS  restored files are byte-identical to the deleted worktree
+
+== E2b rm -rf, worktree prune, gc ==
+PASS  untracked content recoverable after rm -rf
+
+== E2c dedupe on the W tree alone loses commits made after the last snapshot ==
+PASS  W tree is identical before and after the commit, so spec step 4 would skip
+PASS  new commit is NOT an ancestor of the earlier snapshot
+NOTE  FINDING: the commit is gone. The dedupe key must include HEAD (and branch), not only W + vault manifest.
+
+== E3a index with unmerged entries (merge conflict in progress) ==
+NOTE  FINDING: write-tree FAILS on an index with unmerged entries, so the spec's I tree cannot be built mid-conflict
+PASS  a snapshot is still produced mid-merge
+PASS  W holds the file with conflict markers
+PASS  index commit is absent (a fallback is needed)
+PASS  real index, with its conflict stages, is unchanged
+PASS  MERGE_HEAD can be read for metadata
+NOTE  unmerged stage entries: 3 (must be kept as metadata to restore the conflict state)
+
+== E3b nested git repository that has commits (for example a clone inside the worktree) ==
+PASS  nested repo is recorded as a gitlink only
+NOTE  FINDING: files inside a nested repo are NOT captured (only its HEAD commit id, whose objects live in the nested .git)
+
+== E3c nested git repository with no commits (git init, files, nothing committed) ==
+NOTE  FINDING: git add -A FAILS for the whole worktree, so no snapshot is taken at all: error: 'scratch/' does not have a commit checked out fatal: adding files failed 
+
+== E3d commit identity ==
+NOTE  commit-tree works on this host with no configured identity (auto-detected from the OS account)
+NOTE  FINDING: commit-tree fails when user.useConfigOnly=true and no identity is set. wt-guard must pass its own identity in the environment
+
+== E3e split index ==
+PASS  sharedindex files in the git dir are unchanged
+PASS  real index unchanged
+PASS  untracked file captured with a split index
+PASS  repository still healthy (git status)
+
+== E3f plain git can restore a snapshot without wt-guard ==
+PASS  git stash apply <snapshot> restores the tracked edit
+PASS  git stash apply <snapshot> restores the untracked file
+PASS  git worktree add <dir> <snapshot> checks out the full state
+
+== E3g worktree lock semantics ==
+PASS  remove --force refuses a locked worktree
+PASS  remove --force --force deletes a locked worktree
+
+== E3h unborn HEAD (repository with no commits) ==
+PASS  file captured with an unborn HEAD
+
+== E3i sparse checkout ==
+PASS  out/b.txt is absent from disk after sparse-checkout
+PASS  file outside the sparse cone is still in W (not recorded as deleted)
+PASS  edit inside the cone captured
+
+== E3j end-of-line conversion ==
+NOTE  FINDING: with core.autocrlf=true a file with mixed line endings does not round-trip byte-identically (blob same: no, checkout same: no)
+
+== E4 git hooks fired by destructive commands (git 2.50.1) ==
+-- git worktree add -b hk wt
+     fired: 1 post-checkout
+     fired: 1 post-index-change
+     fired: 2 reference-transaction(aborted) AUTO_MERGE
+     fired: 2 reference-transaction(committed) AUTO_MERGE
+     fired: 1 reference-transaction(committed) HEAD
+     fired: 1 reference-transaction(committed) ORIG_HEAD
+     fired: 2 reference-transaction(committed) refs/heads/hk
+     fired: 2 reference-transaction(prepared) AUTO_MERGE
+     fired: 1 reference-transaction(prepared) HEAD
+     fired: 1 reference-transaction(prepared) ORIG_HEAD
+     fired: 2 reference-transaction(prepared) refs/heads/hk
+-- git worktree remove --force wt
+     fired: (none)
+-- git worktree prune
+     fired: (none)
+-- git branch -D hk
+     fired: 1 reference-transaction(aborted) refs/heads/hk
+     fired: 1 reference-transaction(committed) refs/heads/hk
+     fired: 1 reference-transaction(prepared) refs/heads/hk
+-- git stash push
+     fired: 7 post-index-change
+     fired: 2 reference-transaction(aborted) AUTO_MERGE
+     fired: 2 reference-transaction(committed) AUTO_MERGE
+     fired: 1 reference-transaction(committed) ORIG_HEAD
+     fired: 1 reference-transaction(committed) refs/heads/main
+     fired: 1 reference-transaction(committed) refs/stash
+     fired: 2 reference-transaction(prepared) AUTO_MERGE
+     fired: 1 reference-transaction(prepared) ORIG_HEAD
+     fired: 1 reference-transaction(prepared) refs/heads/main
+     fired: 1 reference-transaction(prepared) refs/stash
+-- git stash drop
+     fired: 1 reference-transaction(aborted) refs/stash
+     fired: 1 reference-transaction(committed) refs/stash
+     fired: 1 reference-transaction(prepared) refs/stash
+-- git reset --hard
+     fired: 1 post-index-change
+     fired: 2 reference-transaction(aborted) AUTO_MERGE
+     fired: 2 reference-transaction(committed) AUTO_MERGE
+     fired: 1 reference-transaction(committed) ORIG_HEAD
+     fired: 1 reference-transaction(committed) refs/heads/main
+     fired: 2 reference-transaction(prepared) AUTO_MERGE
+     fired: 1 reference-transaction(prepared) ORIG_HEAD
+     fired: 1 reference-transaction(prepared) refs/heads/main
+-- git clean -fdx
+     fired: (none)
+-- git checkout -- .
+     fired: 1 post-checkout
+     fired: 1 post-index-change
+NOTE  the githooks manual mentions 'worktree' on 4 line(s); none of them is a hook that runs on worktree removal if the list above shows (none)
+
+== E6 listing ignored files for the vault ==
+NOTE  every ignored file (spec's command): 40005 entries
+NOTE  with --directory (wholly ignored directories collapse to one entry): 7 entries
+     entries with --directory:
+       .env
+       .env.staging
+       node_modules/
+       results/
+       settings.local
+       web/
+       web/.env
+TIME  git ls-files -o -i --exclude-standard                      76 75 84 78 65 ms  (median 76)
+TIME  git ls-files -o -i --exclude-standard --directory          24 22 22 25 37 ms  (median 24)
+
+== E7 env tag visibility on macOS (26.6.2) ==
+FAIL  platform binary (/bin/sleep) started with the tag: tag NOT visible (pid 84468)
+PASS  interpreter started with the tag: tag visible (pid 84469, ppid 84459)
+PASS  forked child that never called exec: tag visible (pid 84471, ppid 84469)
+PASS  setsid + double-fork daemon, no exec: tag visible (pid 84473, ppid 1)
+PASS  that daemon was reparented to launchd (ppid 1), so ancestry cannot find it
+FAIL  setsid + double-fork daemon that then exec'd a platform binary: tag NOT visible (pid 84476)
+NOTE  child started with a scrubbed environment (env -i) is invisible to a tag scan, as expected (pid 84479)
+NOTE  full process-table scan with env: 145 ms for 635 processes (ps as an upper bound)
+
+== E9a racy copy: a same-size edit made in the same second as the staging ==
+PASS  git itself still sees the unstaged edit
+NOTE  FINDING: a plain 'cp index' MISSES the edit (snapshot has 'b2', disk has 'b3'). The copy's new mtime switches off git's racy-entry check
+PASS  a copy that keeps the index mtime captures the edit
+
+== E9b files flagged skip-worktree or assume-unchanged that carry local edits ==
+PASS  git status reports a clean tree
+NOTE  FINDING: local edits to flagged files are NOT captured (snapshot has the committed versions)
+PASS  clearing the flags in the copy captures the local edits
+PASS  flags in the real index are untouched (S config.yml h other.yml )
+
+== E8 stdin hang-up detection without a relay (darwin) ==
+PASS  poll   client closes stdin: server got all 3 messages through inherited fds
+FAIL  poll   client closes stdin: wrapper detected hang-up without reading (timeout)
+PASS  poll   client is SIGKILLed: server got all 3 messages through inherited fds
+FAIL  poll   client is SIGKILLed: wrapper detected hang-up without reading (timeout)
+PASS  kqueue client closes stdin: server got all 3 messages through inherited fds
+PASS  kqueue client closes stdin: wrapper detected hang-up without reading (hup)
+PASS  kqueue client is SIGKILLed: server got all 3 messages through inherited fds
+PASS  kqueue client is SIGKILLed: wrapper detected hang-up without reading (hup)
+
+== E5 snapshot latency, 50000 tracked files (arm64, git 2.50.1) ==
+NOTE  index size: 4312 KiB
+TIME  overhead of the timer itself (no-op)                       17 17 18 20 11 ms  (median 17)
+-- clean tree
+TIME  cp index                                                   29 12 193 22 19 ms  (median 22)
+TIME  git status --porcelain -uall (for comparison)              458 92 85 83 79 ms  (median 85)
+TIME  full snapshot, fresh index copy                            1917 492 347 337 345 ms  (median 347)
+-- typical dirty tree: 20 modified, 5 untracked
+TIME  full snapshot, fresh index copy                            375 414 514 405 555 ms  (median 414)
+TIME  W tree only, fresh index copy                              305 241 270 283 260 ms  (median 270)
+TIME  W tree only, persistent shadow index                       128 125 128 127 131 ms  (median 128)
+-- heavy dirty tree: plus 3,000 untracked files (agent generated a lot of output)
+TIME  full snapshot, fresh index copy                            2392 873 912 866 820 ms  (median 873)
+TIME  W tree only, fresh index copy                              706 763 766 865 784 ms  (median 766)
+TIME  W tree only, persistent shadow index                       172 142 135 132 128 ms  (median 135)
+-- same heavy tree with core.untrackedCache=true
+TIME  git status --porcelain -uall (for comparison)              110 102 84 84 85 ms  (median 85)
+TIME  W tree only, fresh index copy                              754 688 835 706 700 ms  (median 706)
+NOTE  loose objects after the run: 53588, refs under refs/agent-backup: 14
+
+== E10 submodule git dir of a linked worktree ==
+NOTE  submodule git dir for the linked worktree: .../.git/worktrees/wt/modules/vendor/lib
+PASS  plain 'git worktree remove' refuses a worktree that has a submodule
+NOTE  FINDING: the submodule's git dir, and any snapshot ref stored in it, is deleted with the worktree
+NOTE  FINDING: the unpushed submodule commit is not in the superproject's object database either, so it is lost
+
+== E11 split add with a size cap and nested repositories ==
+NOTE  git add -A fails on this tree (the nested repo with no commits), as in E3c
+PASS  tracked edit captured
+PASS  b.txt is absent from W (tracked deletion recorded)
+PASS  untracked files captured
+PASS  symlink and exec bit kept
+PASS  big.bin is absent from W (over the cap)
+PASS  nested repositories are left out of W
+NOTE  skipped and reported: large file big.bin;nested repo scratch/;nested repo vendor/inner/;
+PASS  real index unchanged
+NOTE  second pass: ls-files -o against the shadow index lists 3 entries (only the skipped ones), so the size check stays incremental
+PASS  split add and add -A produce the same W tree on an ordinary tree
+
+== E11 timing, 50000 tracked files, 20 modified, 3,005 untracked ==
+PASS  both methods agree on the W tree
+TIME  overhead of the timer itself (no-op)                       20 16 50 12 20 ms  (median 20)
+TIME  add -A on a persistent shadow index                        353 244 306 256 265 ms  (median 265)
+TIME  split add on a persistent shadow index                     265 265 228 240 259 ms  (median 259)

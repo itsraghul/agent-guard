@@ -1,0 +1,11 @@
+[workspace]
+resolver = "3"
+members = ["crates/session", "crates/wt-guard", "crates/agentscope"]
+
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.89"
+license = "MIT OR Apache-2.0"
+# Nothing is published until the names are settled (docs/analysis.md, decision D1).
+publish = false

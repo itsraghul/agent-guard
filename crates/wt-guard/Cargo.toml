@@ -1,0 +1,11 @@
+[package]
+name = "wt-guard"
+description = "Worktree insurance: snapshot agent worktrees so their content survives any deleter"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+agent-session = { path = "../session" }

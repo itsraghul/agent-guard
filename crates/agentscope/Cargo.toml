@@ -1,0 +1,12 @@
+[package]
+# Working name. It collides with an existing project; see docs/analysis.md, decision D1.
+name = "agentscope"
+description = "Session containment: tag, record and tear down what an agent session starts"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+agent-session = { path = "../session" }
