@@ -131,7 +131,7 @@ Each package is done when its tests pass on macOS and Linux. The experiment scri
 
 | WP | State |
 |---|---|
-| WP0 test harness | Done. 97 tests under `cargo test`: 26 unit, 71 against real repositories. No CI yet, because the repository has no remote. macOS only so far |
+| WP0 test harness | Done. 97 tests under `cargo test`: 26 unit, 71 against real repositories. GitHub Actions runs them on macOS and Linux for every push and pull request, and checks that Rust 1.89 still builds the code |
 | WP1 git runner, worktree model | Done |
 | WP2 shadow index, snapshot | Done |
 | WP3 list, show, dedupe | Done. No journal: refs and trailers are the record |

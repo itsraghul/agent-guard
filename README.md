@@ -1,5 +1,7 @@
 # agent-guard
 
+[![Tests](https://github.com/itsraghul/agent-guard/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/itsraghul/agent-guard/actions/workflows/test.yml)
+
 Working name for a repository that holds two small tools for people who run coding agents in git worktrees.
 
 - **wt-guard**: worktree insurance. It snapshots an agent worktree to refs that survive deletion of the worktree, and restores one in a single command. It never deletes or kills anything.
@@ -11,9 +13,9 @@ Not released, and not ready to rely on yet.
 
 | | |
 |---|---|
-| wt-guard `snap`, `ls`, `show`, `restore` | Work, with 97 tests, 71 of them against real repositories. macOS only so far |
+| wt-guard `snap`, `ls`, `show`, `restore` | Work, with 97 tests, 71 of them against real repositories. They run on macOS and Linux for every push |
 | Saving gitignored files such as `.env` | Works. Copies are kept outside git, on this machine only |
-| Automatic snapshots from Claude Code | Works through `wt-guard hook claude`. You add the settings yourself, see below |
+| Automatic snapshots from Claude Code | Works through `wt-guard hook claude`; tried with a real session on macOS only. You add the settings yourself, see below |
 | Timer, and `init` to install the settings | Not built |
 | Retention | Not built. Snapshots accumulate until you delete their refs, and saved copies of ignored files are never removed |
 | agentscope | A stub that prints "not implemented yet" |

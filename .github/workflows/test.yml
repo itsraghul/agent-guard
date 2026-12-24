@@ -21,7 +21,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        # An Intel Mac, because GitHub's Apple Silicon ones were too scarce to get
+        # (2026-12-24: the job waited 15 minutes and was cancelled).
+        os: [ubuntu-latest, macos-26-intel]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:

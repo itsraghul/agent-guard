@@ -81,7 +81,7 @@ footer{background:var(--code);color:#f2eee8;font-size:15px}footer p{margin:0;max
 <h1>Bring back a deleted git worktree</h1>
 <p class="lead">wt-guard snapshots the worktree a coding agent is working in. If the agent, a cleanup or you delete it, one command rebuilds it: edits, staged changes, untracked files, even <code>.env</code>.</p>
 <p class="go"><a href="#install">Install it</a><a href="#architecture">How it works</a></p>
-<p class="note">Early version: not released, tested on macOS only. Don't make it your only backup yet.</p>
+<p class="note">Early version, not released. The tests pass on macOS and Linux, but it has little real use behind it. Don't make it your only backup yet.</p>
 </div>
 <table class="ledger">
 <thead><tr><th>In the worktree</th><th>Snapshot</th><th>Worktree deleted</th><th>After restore</th></tr></thead>
@@ -223,7 +223,7 @@ git worktree add ../recovered COMMIT</pre></div>
 <div class="two">
 <div>
 <p class="fig">97 tests</p>
-<p>71 of them run the real <code>wt-guard</code> program and the installed git. No part of git is faked. Each one gets a temporary directory with its own home, settings and state folder, so your repositories and git config are never touched.</p>
+<p>71 of them run the real <code>wt-guard</code> program and the installed git. No part of git is faked. Each one gets a temporary directory with its own home, settings and state folder, so your repositories and git config are never touched. <a href="https://github.com/itsraghul/agent-guard/actions/workflows/test.yml">GitHub runs them</a> on macOS and Linux for every change.</p>
 <pre>git clone https://github.com/itsraghul/agent-guard
 cd agent-guard
 cargo test</pre>
@@ -239,7 +239,7 @@ cargo test</pre>
 </div></div>
 <div class="two" style="margin-top:40px">
 <div><h3>Do the tests catch mistakes?</h3><p>50 safeguards were taken out of the code, one at a time. For 46 of them a test failed, as it should. The other four are precautions no test could trigger on the test machine; <code>docs/plan.md</code> lists them.</p></div>
-<div><h3>Did it work with a real agent?</h3><p>Claude Code 2.1.334 ran with the hooks on, with a small script standing in for the model. It removed a worktree. The hook had snapshotted it first, and restore brought it back with its <code>.env</code>.</p></div>
+<div><h3>Did it work with a real agent?</h3><p>Yes, on macOS. Claude Code 2.1.334 ran with the hooks on, with a small script standing in for the model. It removed a worktree. The hook had snapshotted it first, and restore brought it back with its <code>.env</code>.</p></div>
 </div>
 <div class="step" style="margin-top:20px"><div><h3>Add a test</h3><p>Put it in a file under <code>crates/wt-guard/tests</code>. The <code>Sandbox</code> helper makes the repository and runs the program.</p></div>
 <div><pre>#[test]
