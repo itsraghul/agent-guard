@@ -7,6 +7,7 @@
 use crate::error::{Error, Result};
 use crate::git::Git;
 use crate::lock::{self, Hold};
+use crate::registry;
 use crate::repo::Worktree;
 use crate::shadow::{self, Shadow, with_suffix};
 use crate::store;
@@ -18,7 +19,7 @@ use std::fs::{self, File, OpenOptions, TryLockError};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Untracked files larger than this are left out and reported. Hashing a multi-gigabyte
 /// file inside a hook would stall the agent, and the object database is no place for it.
@@ -28,6 +29,7 @@ pub const DEFAULT_MAX_FILE_BYTES: u64 = 50 * 1024 * 1024;
 /// than the ten seconds a hook has, so what git can hold is saved in any case.
 const VAULT_PATIENCE: Duration = Duration::from_secs(5);
 
+#[derive(Clone)]
 pub struct Options {
     /// What asked for the snapshot (`manual`, `timer`, `claude:stop`). Recorded, not interpreted.
     pub trigger: String,
@@ -41,6 +43,23 @@ pub struct Options {
     /// A line for the snapshot's notes, such as why a hook took it. It is not part of what
     /// makes two snapshots differ.
     pub note: Option<String>,
+    /// How long to wait when another snapshot of the worktree is running. That one may have
+    /// read a file before its last change, so a caller that cannot come back later waits.
+    pub patience: Duration,
+}
+
+impl Default for Options {
+    fn default() -> Options {
+        Options {
+            trigger: "manual".to_string(),
+            max_file_bytes: DEFAULT_MAX_FILE_BYTES,
+            force: false,
+            vault: Some(vault::Limits::default()),
+            session: None,
+            note: None,
+            patience: Duration::ZERO,
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -129,7 +148,10 @@ pub fn snapshot(wt: &Worktree, opts: &Options) -> Result<Outcome> {
     let git = wt.git();
     let state = wt.state_dir()?;
 
-    // One snapshot of a worktree at a time; a second caller has nothing to add.
+    // The timer finds the repository by this. The snapshot does not depend on it.
+    let _ = registry::remember(wt, &state);
+
+    // One snapshot of a worktree at a time.
     let lock_dir = state.join("lock");
     fs::create_dir_all(&lock_dir)?;
     let lock = OpenOptions::new()
@@ -137,10 +159,16 @@ pub fn snapshot(wt: &Worktree, opts: &Options) -> Result<Outcome> {
         .truncate(false)
         .write(true)
         .open(lock_dir.join(format!("{}.lock", wt.slug)))?;
-    match lock.try_lock() {
-        Ok(()) => {}
-        Err(TryLockError::WouldBlock) => return Ok(Outcome::Busy),
-        Err(TryLockError::Error(e)) => return Err(e.into()),
+    let asked = Instant::now();
+    loop {
+        match lock.try_lock() {
+            Ok(()) => break,
+            Err(TryLockError::WouldBlock) if asked.elapsed() < opts.patience => {
+                thread::sleep(Duration::from_millis(20));
+            }
+            Err(TryLockError::WouldBlock) => return Ok(Outcome::Busy),
+            Err(TryLockError::Error(e)) => return Err(e.into()),
+        }
     }
 
     // A sparse checkout always has this file, so git is only asked when it is there

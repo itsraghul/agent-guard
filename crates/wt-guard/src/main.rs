@@ -8,8 +8,9 @@ use wt_guard::error::{Error, Result};
 use wt_guard::repo::Worktree;
 use wt_guard::snapshot::{self, Outcome};
 use wt_guard::store::{self, Record};
+use wt_guard::timer::{self, Timer};
 use wt_guard::vault::{self, Vault};
-use wt_guard::{gc, hook, init, restore, util};
+use wt_guard::{gc, hook, init, log, registry, restore, util};
 
 const USAGE: &str = "\
 wt-guard: worktree insurance
@@ -18,6 +19,7 @@ usage:
   wt-guard snap [PATH] [--trigger NAME] [--max-file-mb N] [--no-vault] [--force] [--quiet]
       Snapshot the worktree containing PATH (default: the current directory).
       Gitignored files such as .env are copied to a private vault outside git.
+      With --all instead of PATH: every worktree of every repository wt-guard was used in.
   wt-guard ls [--json]
       List snapshots in this repository, deleted worktrees first.
   wt-guard show ID
@@ -31,6 +33,9 @@ usage:
   wt-guard init [--dry-run] [--yes]
       Add wt-guard to Claude Code's hooks, so that snapshots are taken automatically.
       Shows the change and asks first; --yes does not ask, --dry-run only shows it.
+  wt-guard timer on [--dry-run] [--yes] | off | status
+      Run a snapshot of all worktrees every 10 minutes and a cleanup once a day.
+      `on` says what it sets up and asks first; `status` shows the last run.
   wt-guard hook claude
       For Claude Code's hook settings. Reads the hook input on standard input and
       snapshots when the event calls for it. Always exits 0 and prints nothing.
@@ -81,6 +86,7 @@ fn run(mut argv: Vec<OsString>) -> std::result::Result<(), Failure> {
         Some("restore") => cmd_restore(args),
         Some("gc") => cmd_gc(args),
         Some("init") => cmd_init(args),
+        Some("timer") => cmd_timer(args),
         Some("hook") => {
             cmd_hook(args);
             Ok(())
@@ -171,20 +177,26 @@ fn cmd_snap(mut args: Args) -> std::result::Result<(), Failure> {
     let force = args.flag("--force");
     let no_vault = args.flag("--no-vault");
     let quiet = args.flag("--quiet");
+    let all = args.flag("--all");
     let path = args.positional().map(PathBuf::from);
     args.finish()?;
 
-    let wt = match path {
-        Some(path) => Worktree::discover(&path)?,
-        None => here()?,
-    };
     let opts = snapshot::Options {
         trigger: trigger.unwrap_or_else(|| "manual".to_string()),
         max_file_bytes,
         force,
         vault: (!no_vault).then(vault::Limits::default),
-        session: None,
-        note: None,
+        ..snapshot::Options::default()
+    };
+    if all {
+        if path.is_some() {
+            return usage("--all and a path do not go together");
+        }
+        return snap_all(&opts, quiet);
+    }
+    let wt = match path {
+        Some(path) => Worktree::discover(&path)?,
+        None => here()?,
     };
     let outcome = snapshot::snapshot(&wt, &opts)?;
     if quiet {
@@ -220,6 +232,159 @@ fn cmd_snap(mut args: Args) -> std::result::Result<(), Failure> {
         Outcome::Busy => println!("skipped: another snapshot of this worktree is running"),
     }
     Ok(())
+}
+
+fn snap_all(opts: &snapshot::Options, quiet: bool) -> std::result::Result<(), Failure> {
+    let pass = timer::pass(opts, false);
+    if !quiet {
+        for created in &pass.created {
+            println!("snapshot {created}");
+        }
+        println!("{}", pass.summary());
+    }
+    for problem in &pass.problems {
+        eprintln!("wt-guard: {problem}");
+    }
+    match pass.problems.len() {
+        0 => Ok(()),
+        n => Err(Error::new(format!("{n} problem(s); everything else was snapshotted")).into()),
+    }
+}
+
+fn cmd_timer(mut args: Args) -> std::result::Result<(), Failure> {
+    let dry_run = args.flag("--dry-run");
+    let yes = args.flag("--yes");
+    let what = args.positional();
+    args.finish()?;
+    let what = what.as_deref().and_then(OsStr::to_str);
+    if (dry_run || yes) && what != Some("on") {
+        return usage("--dry-run and --yes are for `wt-guard timer on`");
+    }
+    match what {
+        Some("on") => timer_on(dry_run, yes),
+        Some("off") => {
+            let timer = Timer::new(&init::program()?)?;
+            if !timer.is_installed() {
+                println!("the timer is already off");
+                return Ok(());
+            }
+            timer.turn_off()?;
+            println!("the timer is off; the snapshots stay");
+            Ok(())
+        }
+        Some("status") => timer_status(),
+        // For the scheduler.
+        Some("run") => {
+            timer::run();
+            Ok(())
+        }
+        _ => usage("timer needs on, off or status"),
+    }
+}
+
+fn timer_on(dry_run: bool, yes: bool) -> std::result::Result<(), Failure> {
+    let timer = Timer::new(&init::program()?)?;
+    if timer.is_written() && timer.is_running() {
+        println!("already on: {}", timer.file().display());
+        return Ok(());
+    }
+    println!(
+        "Every {} minutes, wt-guard will snapshot each worktree of the repositories it was used in",
+        timer::EVERY_MINUTES
+    );
+    println!(
+        "({} so far). An unchanged worktree gets no new snapshot.",
+        registry::known().len()
+    );
+    println!(
+        "Once a day it removes old snapshots, as `wt-guard gc` does: everything stays for a day,"
+    );
+    println!(
+        "then the last of each hour for a week and of each day for 30 days, and always the last 20."
+    );
+    if cfg!(target_os = "macos") {
+        println!(
+            "Repositories in Desktop, Documents, Downloads, iCloud or on other disks are left out,"
+        );
+        println!("because macOS would ask you for permission.");
+    }
+    if timer.is_installed() {
+        println!("The timer is set up already, with other settings; this replaces them.");
+    }
+    println!();
+    for (file, text) in &timer.files {
+        println!(
+            "It writes {}{}",
+            file.display(),
+            if dry_run { ":" } else { "" }
+        );
+        if dry_run {
+            println!("\n{text}");
+        }
+    }
+    if dry_run {
+        println!("nothing was changed; `wt-guard timer on` does it");
+        return Ok(());
+    }
+    if !yes && !agreed("Turn the timer on?")? {
+        println!("nothing was changed");
+        return Ok(());
+    }
+    timer.turn_on()?;
+    println!("the timer is on; the first run is now, and `wt-guard timer status` shows it");
+    Ok(())
+}
+
+fn timer_status() -> std::result::Result<(), Failure> {
+    let timer = Timer::new(&init::program()?)?;
+    let file = timer.file().display();
+    match (timer.is_installed(), timer.is_running()) {
+        (false, _) => println!("timer     off; `wt-guard timer on` turns it on"),
+        (true, true) => println!(
+            "timer     on, every {} minutes ({file})",
+            timer::EVERY_MINUTES
+        ),
+        (true, false) => {
+            println!(
+                "timer     NOT RUNNING, although {file} is there; `wt-guard timer on` starts it"
+            );
+        }
+    }
+    println!(
+        "last run  {}",
+        log::last(timer::LOG).unwrap_or_else(|| "none yet".to_string())
+    );
+    let known = registry::known();
+    if known.is_empty() {
+        println!("watched   no repositories yet; the first snapshot in one adds it");
+    } else {
+        println!("watched   {} repositories", known.len());
+    }
+    for k in &known {
+        let note = if timer::is_protected(k) {
+            "  (left out: macOS would ask for permission)"
+        } else if !k.exists() {
+            "  (not there now)"
+        } else {
+            ""
+        };
+        println!("  {}{note}", k.name().display());
+    }
+    Ok(())
+}
+
+/// Asks a yes-or-no question. Without a terminal there is nobody to say yes.
+fn agreed(question: &str) -> Result<bool> {
+    if !std::io::stdin().is_terminal() {
+        return Err(Error::new(
+            "nothing was changed: there is nobody to ask; run it in a terminal, or with --yes",
+        ));
+    }
+    print!("{question} [y/N] ");
+    std::io::stdout().flush()?;
+    let mut answer = String::new();
+    std::io::stdin().read_line(&mut answer)?;
+    Ok(init::is_yes(&answer))
 }
 
 /// Never fails, whatever it is given: an agent treats exit status 2 from a hook as "block
@@ -528,23 +693,9 @@ fn cmd_init(mut args: Args) -> std::result::Result<(), Failure> {
         println!("nothing was changed; `wt-guard init` does it");
         return Ok(());
     }
-    if !yes {
-        if !std::io::stdin().is_terminal() {
-            return Err(Error::new(
-                "nothing was changed: there is nobody to ask; run it in a terminal, or with --yes",
-            )
-            .into());
-        }
-        print!("Add {} hook(s)? [y/N] ", plan.count());
-        std::io::stdout().flush().map_err(Error::from)?;
-        let mut answer = String::new();
-        std::io::stdin()
-            .read_line(&mut answer)
-            .map_err(Error::from)?;
-        if !init::is_yes(&answer) {
-            println!("nothing was changed");
-            return Ok(());
-        }
+    if !yes && !agreed(&format!("Add {} hook(s)?", plan.count()))? {
+        println!("nothing was changed");
+        return Ok(());
     }
     let backup = init::apply(&plan)?;
     println!("added {} hook(s) to {file}", plan.count());
@@ -553,6 +704,10 @@ fn cmd_init(mut args: Args) -> std::result::Result<(), Failure> {
     }
     println!(
         "Claude Code normally picks this up by itself; after a session's next turn, `wt-guard ls` shows a snapshot"
+    );
+    println!(
+        "`wt-guard timer on` adds a snapshot every {} minutes",
+        timer::EVERY_MINUTES
     );
     Ok(())
 }

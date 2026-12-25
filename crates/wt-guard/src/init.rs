@@ -90,11 +90,11 @@ pub fn claude_settings() -> Result<PathBuf> {
         .ok_or_else(|| Error::new("cannot find Claude Code's settings: HOME is not set"))
 }
 
-/// The command to put in the settings: this program by its full path, because an app started
+/// The path to have others start wt-guard by: this program by its full path, because an app started
 /// from the desktop does not have the `PATH` of a terminal. When the `wt-guard` on `PATH` is
 /// this same program, its path there is used, which stays right when a package manager
 /// replaces what it links to.
-pub fn hook_command() -> Result<String> {
+pub fn program() -> Result<String> {
     let this = std::env::current_exe().context("cannot tell where wt-guard is installed")?;
     let real = this.canonicalize().unwrap_or_else(|_| this.clone());
     let path = std::env::var_os("PATH").unwrap_or_default();
@@ -103,10 +103,15 @@ pub fn hook_command() -> Result<String> {
         .map(|dir| dir.join("wt-guard"))
         .find(|p| p.canonicalize().is_ok_and(|p| p == real));
     let program = on_path.unwrap_or(this);
-    let program = program
+    program
         .to_str()
-        .ok_or_else(|| Error::new("the path wt-guard is installed at is not valid UTF-8"))?;
-    Ok(format!("{} hook claude", shell_word(program)))
+        .map(str::to_string)
+        .ok_or_else(|| Error::new("the path wt-guard is installed at is not valid UTF-8"))
+}
+
+/// The command to put in the settings.
+pub fn hook_command() -> Result<String> {
+    Ok(format!("{} hook claude", shell_word(&program()?)))
 }
 
 /// `text` as one word for `sh`, quoted only when it has to be.

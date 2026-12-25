@@ -52,7 +52,7 @@ impl Worktree {
         let git_dir = next()?;
         let common_dir = next()?;
         let common_dir = common_dir.canonicalize().unwrap_or(common_dir);
-        let repo_id = format!("{:016x}", fnv1a64(common_dir.as_os_str().as_bytes()));
+        let repo_id = id_for(&common_dir);
         let slug = slug_for(&top);
         Ok(Worktree {
             top,
@@ -85,22 +85,37 @@ impl Worktree {
 
     /// The top of every worktree of this repository, this one included.
     pub fn all_worktrees(&self) -> Result<Vec<PathBuf>> {
-        let out = self.git().run(["worktree", "list", "--porcelain", "-z"])?;
-        Ok(out
-            .split(|b| *b == 0)
-            .filter_map(|field| field.strip_prefix(b"worktree "))
-            .map(|path| PathBuf::from(OsStr::from_bytes(path)))
-            .collect())
+        list_worktrees(&self.git())
     }
 
     /// The directory that holds the main checkout, for showing short paths.
     pub fn repo_root(&self) -> Option<&Path> {
-        if self.common_dir.file_name() == Some(OsStr::new(".git")) {
-            self.common_dir.parent()
-        } else {
-            None
-        }
+        root_of(&self.common_dir)
     }
+}
+
+/// What `git worktree list` names, run anywhere in the repository, its git dir included.
+pub fn list_worktrees(git: &Git) -> Result<Vec<PathBuf>> {
+    let out = git.run(["worktree", "list", "--porcelain", "-z"])?;
+    Ok(out
+        .split(|b| *b == 0)
+        .filter_map(|field| field.strip_prefix(b"worktree "))
+        .map(|path| PathBuf::from(OsStr::from_bytes(path)))
+        .collect())
+}
+
+/// The directory a shared git dir is the `.git` of.
+pub fn root_of(common_dir: &Path) -> Option<&Path> {
+    if common_dir.file_name() == Some(OsStr::new(".git")) {
+        common_dir.parent()
+    } else {
+        None
+    }
+}
+
+/// Name of a repository inside wt-guard's state directory.
+pub fn id_for(common_dir: &Path) -> String {
+    format!("{:016x}", fnv1a64(common_dir.as_os_str().as_bytes()))
 }
 
 /// `<directory name>-<8 hex digits of a hash of the full path>`, safe inside a ref name.

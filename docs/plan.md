@@ -25,7 +25,7 @@ The spec estimated 16 to 20 hours for the MVP. The extra is the test harness and
 - wt-guard writes to a repository in two places only: new objects, and refs under `refs/agent-backup/`. Shadow indexes, locks and temp files live under `${XDG_STATE_HOME:-~/.local/state}/wt-guard/repos/<repo-id>/`, where `<repo-id>` is a hash of the real path of the common git directory.
 - Refs and the trailers of the snapshot commits are the only record of snapshots. There is no separate journal that could be lost or fall out of step.
 - Every git invocation goes through one function (`git.rs`). It removes the variables that bind git to another repository, index or config (the list `git rev-parse --local-env-vars` prints), sets `GIT_OPTIONAL_LOCKS=0` and wt-guard's own author and committer identity, and forces five settings: `core.hooksPath=/dev/null` so the user's hooks do not run for wt-guard's plumbing, `core.splitIndex=false`, `core.fsmonitor=false`, `core.safecrlf=false` and `commit.gpgSign=false`. `git commit-tree` also gets `--no-gpg-sign`. Single git calls have no timeout; a hook has one time budget for all its work.
-- wt-guard never deletes user data, except old snapshots and their vault files in `wt-guard gc`, which only runs when asked (section 2.4). It never writes to the real index or the working tree, except in `restore`, and there only into a directory that is new or empty.
+- wt-guard never deletes user data, except old snapshots and their vault files in `wt-guard gc`, which only runs when asked or when the person turned the timer on (sections 2.4 and 2.7). It never writes to the real index or the working tree, except in `restore`, and there only into a directory that is new or empty.
 - Anything a snapshot leaves out is named in its output and in the snapshot's message. Nothing is dropped without a word.
 - A hook never fails the agent. Any internal error exits 0 and is written to a log file. It also prints nothing, because what a `SessionStart` hook prints is added to the model's context. (The optional deny is not built.)
 
@@ -33,7 +33,7 @@ The spec estimated 16 to 20 hours for the MVP. The extra is the test harness and
 
 This replaces spec section 2.7, steps 1 to 8.
 
-1. **Lock** per worktree, without waiting. If the lock is busy, another snapshot is already running, so skip. (The timer will wait up to 2 s; WP7.)
+1. **Lock** per worktree, one snapshot at a time. If it is busy, `snap` and the timer skip the worktree. A hook waits up to 4 s: the running snapshot may have read a file before its last change, and the command that comes next may delete that change.
 2. **State.** In-progress operations (`MERGE_HEAD`, `CHERRY_PICK_HEAD`, `REVERT_HEAD`, rebase directories, bisect) and the commits they need. Sparse checkout counts as on when `info/sparse-checkout` exists and `core.sparseCheckout` is true.
 3. **Shadow index.** If it is missing or unreadable, or sparse checkout is on, seed it from the real index, keeping the modification time. After seeding, clear `assume-unchanged` on every entry and `skip-worktree` on entries whose file exists on disk. With sparse checkout on, the shadow is discarded after the snapshot.
 4. **Five steps that run at the same time**, because none needs another's result:
@@ -77,19 +77,19 @@ Verified in experiment E2a.
 4. **Sweep the vault.** Read the refs again. A manifest goes when no snapshot names it and it belonged to a snapshot removed in step 3, or has not been used for 30 days. The 30 days are for manifests that lost their refs some other way, such as a repository deleted and cloned again at the same path: they may be the last copies. Then every stored file that no remaining manifest names goes.
 5. **When in doubt, keep.** If a remaining manifest cannot be read, or there is a ref under `refs/agent-backup/` that is not a snapshot, no vault file is removed, and the output says so.
 
-git frees the objects itself, when it next prunes. Not covered: the state directory of a repository that no longer exists (it is named by a hash, so this needs the registry in WP7), and the shadow index of a deleted worktree.
+git frees the objects itself, when it next prunes. Not covered: the state directory of a repository that no longer exists (its vault may hold the last copies, or the disk may only be unplugged, so it stays), and the shadow index of a deleted worktree.
 
 ### 2.5 Triggers
 
 | Trigger | Mode | Notes |
 |---|---|---|
-| Timer, every 10 minutes | `wt-guard snap --all` over the registry | The only cover for cleanup that runs inside a vendor's process. A launchd agent on macOS, a systemd user timer on Linux |
+| Timer, every 10 minutes | `wt-guard timer run`: a snapshot of every known worktree, and a cleanup once a day | The only cover for cleanup that runs inside a vendor's process. Section 2.7 |
 | Claude `SessionStart` | Background (`"async": true`) | Seeds the shadow index so later snapshots are fast; registers the repository |
 | Claude `Stop`, `SubagentStop` | Background | One snapshot per agent turn |
 | Claude `SessionEnd` | Foreground, with its own `timeout` | Last chance before exit cleanup. Also the cover for a background `Stop` hook that Claude Code cuts off while exiting. Without a `timeout` in the settings, all `SessionEnd` hooks share 1.5 s |
 | Claude `PreToolUse` on Bash | Foreground, when the command matches the destructive list | Snapshots the worktree containing the working directory, plus every worktree the destructive command is aimed at or, for a command that deletes directories, that lies under a directory it is aimed at. Only that command's own arguments count, read the way a shell reads them (`cd`, subshells, quoted scripts, variables and loops in the same command, braces, wildcards). When they cannot be read, the paths piped or substituted in are used, and the directory it runs in without what is below it. No registry is needed: worktrees come from `git worktree list` of each repository the command touches. May take up to 10 s, because the command about to run destroys data |
 
-A repository is registered the first time a hook fires in it or `wt-guard snap` runs in it. `wt-guard repos` lists and removes entries.
+A repository is known from its first snapshot on, whoever asked for it. `wt-guard timer status` lists them.
 
 ### 2.6 Setting up the hooks
 
@@ -103,7 +103,20 @@ A repository is registered the first time a hook fires in it or `wt-guard snap` 
 
 A test compares what `init` writes with the settings in the README and on the docs page.
 
-### 2.7 Module layout
+### 2.7 The timer
+
+`wt-guard timer on` has the system run `wt-guard timer run` every 10 minutes: a launchd agent in `~/Library/LaunchAgents` on macOS, a systemd user timer on Linux. There is no process of our own that waits.
+
+1. **Which repositories.** Every snapshot leaves a file `repository` in the repository's state directory, with the path of the shared git dir and of one worktree. That is the whole registry. The state directory is named by a hash of the first path, so a damaged or copied file is recognised and ignored. The second path is for submodules, where `git worktree list` names the git dir and not the checkout.
+2. **Which worktrees.** All that `git worktree list` names and that still belong to the repository, so also ones nobody has snapshotted yet.
+3. **One at a time**, with 60 s for each and 8 minutes for all. What takes longer is left behind and named in the log.
+4. **Cleanup** as in 2.4, when the last one by the timer was a day ago.
+5. **Not in protected folders.** On macOS, reading Desktop, Documents, Downloads, iCloud or another disk from a background job is expected to bring up a permission question, and again after every rebuild of an unsigned program. That is from Apple's rules for these folders and was not tried here. The timer leaves out repositories there and says so. `snap --all` in a terminal does not.
+6. **Environment.** A scheduler starts programs with almost none. `HOME`, `PATH`, `XDG_STATE_HOME` and `XDG_CONFIG_HOME` are copied from the terminal: git needs `PATH` to find filters, and the snapshots have to share their state with those of the hooks.
+
+If the scheduler refuses the timer, its files are removed again, so it is never half on.
+
+### 2.8 Module layout
 
 ```
 crates/wt-guard/src/
@@ -120,6 +133,9 @@ crates/wt-guard/src/
   snapshot.rs   the algorithm in 2.2
   store.rs      reading snapshots back from refs and trailers, and removing them
   gc.rs         which snapshots to remove, and the order it happens in
+  registry.rs   which repositories wt-guard was used in
+  timer.rs      the round over all of them; the launchd and systemd files
+  log.rs        hook.log and timer.log
   lock.rs       the lock between cleanup and whatever uses the vault
   restore.rs    the flow in 2.3
   error.rs      one error type that carries a message for the user
@@ -129,15 +145,12 @@ crates/wt-guard/tests/
   snapshot.rs   31 tests
   restore.rs    11 tests
   vault.rs      16 tests
-  hook.rs       16 tests, with recorded Claude Code input in fixtures/claude
+  hook.rs       17 tests, with recorded Claude Code input in fixtures/claude
   gc.rs         22 tests, some with a git that pauses or interferes at a chosen step
   init.rs       13 tests, one of them in a terminal
+  timer.rs      11 tests, one of them for macOS only, with a stand-in for the scheduler
 crates/session/src/
   lib.rs        state paths; later session ids and hook payload types shared with agentscope
-
-Not built yet:
-  registry.rs     registered repositories (WP7)
-  timer units, installed by init (WP7)
 ```
 
 `serde_json` (without its derive macros) is the only external crate, added for hook input. Argument parsing, JSON output, UTC dates, name hashes and file locks (in the standard library since Rust 1.89) are small hand-written pieces. I did that so the first slice would build without downloading anything I had not asked you about. `toml` is the candidate when a config file is added, and `clap` if the hand-written argument parser grows. Git is always the installed `git` binary, never a library, so behaviour matches what the user's own git does.
@@ -162,15 +175,15 @@ Each package is done when its tests pass on macOS and Linux. The experiment scri
 
 | WP | State |
 |---|---|
-| WP0 test harness | Done. 164 tests under `cargo test`: 55 unit, 109 against real repositories. GitHub Actions runs them on macOS and Linux for every push and pull request, and checks that Rust 1.89 still builds the code |
+| WP0 test harness | Done. 181 tests under `cargo test`: 60 unit, 121 against real repositories. GitHub Actions runs them on macOS and Linux for every push and pull request, and checks that Rust 1.89 still builds the code |
 | WP1 git runner, worktree model | Done |
 | WP2 shadow index, snapshot | Done |
 | WP3 list, show, dedupe | Done. No journal: refs and trailers are the record |
 | WP4 vault | Done: `vault.rs`, `snap --no-vault`, an IGNORED column in `ls`, saved and left-out files in `show`. Vault content is removed by `gc`. Not built: a config file for the limits and the heavy-directory list, and the spec's warning when `remote.*.mirror` is set |
 | WP5 restore | Done, vault files included. `--branch` always creates a new branch; it does not yet check out the original one |
 | WP6 Claude Code hook | Done: `wt-guard hook claude`. Not built: the optional deny. `SubagentStop` is tested with made-up input only; the other events with recorded input |
-| Cleanup (v0.2, item 1) | Done: `wt-guard gc`, section 2.4. Not built: running it by itself, which waits for the timer in WP7, and settings for the schedule |
-| WP7 registry, timer, `init` | `init` done for the hooks, section 2.6. Not built: the registry, the timer, `snap --all` |
+| Cleanup (v0.2, item 1) | Done: `wt-guard gc`, section 2.4. The timer runs it once a day. Not built: settings for the schedule |
+| WP7 registry, timer, `init` | Done, sections 2.6 and 2.7. The timer has its own command and is not part of `init`. Its systemd version is checked by `systemd-analyze verify` in CI but has not run under systemd. The CPU target is missed: see below |
 | WP8 packaging | Not started |
 
 To check that the tests guard what they claim to, I took 22 safeguards out of the code one at a time and ran the matching test. 19 have a test that fails without them; two of those tests had to be written or tightened first. Three have none:
@@ -188,6 +201,8 @@ Which worktrees a command could reach was first guessed from every word of the c
 Cleanup: 24 safeguards removed, all 24 with a failing test. In the first round two had none, and both only matter during a race: the lock a snapshot holds until its ref exists, and the check that a ref still points where it did when it was judged. Each now has a test with a git that pauses or interferes at that exact step. A test that runs snapshots and cleanups side by side did not catch the first one.
 
 `init`: 24 safeguards removed, 23 with a failing test, one of those tests written afterwards. The one without is the comparison of the edited text with the edited value: it is there for a mistake in `json_edit.rs`, and no input is known that makes one. Claude Code 2.1.334 was then run with settings that only `init` had written, a path without wt-guard on it, and a local stand-in for the model that asked for `git worktree remove --force`. The worktree was snapshotted first and restored with its `.env`. The `Stop` hook again left no log line; `SessionEnd` did.
+
+The timer: 24 safeguards removed, all 24 with a failing test, two of them after a test was extended. It was loaded into the real launchd on macOS 26 with its home and state in a scratch directory, and macOS started it at once and again ten minutes later. A round over 20 unchanged worktrees with 200 files each takes 3.2 s of CPU at load 16, nearly all of it starting git, so the target of 1 s from WP7 is missed; that is half a percent of one core over ten minutes. launchd runs it at low priority: the same round took 2.7 s by hand and 19.5 s from launchd at load 13. A hook that meets it waits for one worktree, about a second here, and after 4 s goes on without a snapshot of its own.
 
 Cleanup of a repository with 2,001 snapshots, all loose refs, removed 1,827 in 2.8 s at load 10; with nothing to remove it took 0.08 s. One run, by hand.
 
@@ -259,7 +274,7 @@ A1 to A4 make a shippable MCP wrapper, which is the piece the spec keeps if the 
 | Can a hook entry filter on the command? | Hooks reference | WP6 design |
 | Commit signing and inherited `GIT_*` variables | Done: two tests | — |
 | Git LFS | Install git-lfs; snapshot a large tracked file; run `git lfs prune`; restore | README limits |
-| macOS privacy prompt | Timer run against a repository under `~/Documents` with an unsigned build | WP7, WP8 |
+| macOS privacy prompt | Not needed while the timer stays out of the protected folders. To go into them: a timer run against a repository under `~/Documents` with an unsigned build | — |
 | Name availability (decision D1) | `cargo search`, `brew search`, a domain lookup for each candidate | Any public release |
 | Linux | Run the experiment suite in a container; systemd tests in CI | agentscope |
 

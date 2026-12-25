@@ -4,7 +4,7 @@
 
 Working name for a repository that holds two small tools for people who run coding agents in git worktrees.
 
-- **wt-guard**: worktree insurance. It snapshots an agent worktree to refs that survive deletion of the worktree, and restores one in a single command. It deletes nothing except its own old snapshots, and those only when you run `wt-guard gc`.
+- **wt-guard**: worktree insurance. It snapshots an agent worktree to refs that survive deletion of the worktree, and restores one in a single command. It deletes nothing except its own old snapshots, and those only when you run `wt-guard gc` or turn on the timer.
 - **agentscope** (name will change): session containment. It tags what an agent session starts, records it in a ledger, and tears it down when the session ends or dies.
 
 ## Status
@@ -13,11 +13,11 @@ Not released, and not ready to rely on yet.
 
 | | |
 |---|---|
-| wt-guard `snap`, `ls`, `show`, `restore` | Work, with 164 tests, 109 of them against real repositories. They run on macOS and Linux for every push |
+| wt-guard `snap`, `ls`, `show`, `restore` | Work, with 181 tests, 121 of them against real repositories. They run on macOS and Linux for every push |
 | Saving gitignored files such as `.env` | Works. Copies are kept outside git, on this machine only |
 | Automatic snapshots from Claude Code | Works through `wt-guard hook claude`; tried with a real session on macOS only. `wt-guard init` adds the settings |
-| Timer | Not built |
-| Cleanup of old snapshots | Works through `wt-guard gc`. You run it yourself, once per repository; nothing runs it for you yet |
+| A snapshot every 10 minutes | Works through `wt-guard timer on`; run by the real scheduler on macOS only. The Linux version has been checked by systemd's own file checker, not run by it |
+| Cleanup of old snapshots | Works through `wt-guard gc`. The timer runs it once a day for every repository it knows |
 | agentscope | A stub that prints "not implemented yet" |
 
 [docs/plan.md](docs/plan.md) section 3.1 has the detail.
@@ -129,6 +129,23 @@ The `timeout` on `SessionEnd` matters: without one, Claude Code gives all `Sessi
 - **It never blocks the agent.** It always exits 0, prints nothing, and gives up after 10 seconds when the agent is waiting. What it did, and any error, is in `~/.local/state/wt-guard/hook.log`.
 
 It works out what a command is aimed at from its text: it follows `cd`, variables and loops in the same command, wildcards and pipes. It does not see a variable set somewhere else (`rm -rf "$DIR"`; the worktree you are in is still snapshotted), a script that deletes, or cleanup that Claude Code does itself, such as the "Remove worktree" choice on exit. The snapshots taken after each turn are the cover for those. It also cannot help when the main repository itself is deleted, because the snapshots are inside it.
+
+### A snapshot every 10 minutes
+
+```bash
+wt-guard timer on
+```
+
+The hooks see what Claude Code does. The timer covers the rest: a script, another program, an agent without hooks. It says what it sets up and asks first; `--dry-run` shows the exact file.
+
+- **Every 10 minutes** it snapshots each worktree of every repository wt-guard has taken a snapshot in before. An unchanged worktree gets no new snapshot. It never touches a repository you have not used wt-guard in.
+- **Once a day** it cleans those repositories up, with the rules of `wt-guard gc` above.
+- **On macOS** launchd runs it, at low priority. Repositories in Desktop, Documents, Downloads, iCloud and on other disks are left out, because macOS would ask for permission at a moment you do not expect. The hooks and `wt-guard snap` still work there. macOS may tell you once that a background item was added.
+- **On Linux** a systemd user timer runs it.
+
+`wt-guard timer status` shows the last run and which repositories are watched, and `wt-guard timer off` removes it; the snapshots stay. Every run is one line in `~/.local/state/wt-guard/timer.log`. `wt-guard snap --all` does the same round once, by hand and without the cleanup.
+
+The timer keeps the `PATH` of the terminal you turned it on in. If git or a filter such as git-lfs moves, run `wt-guard timer on` again.
 
 ### Without wt-guard
 

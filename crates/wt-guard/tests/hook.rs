@@ -437,6 +437,37 @@ fn a_command_run_outside_any_repository_still_covers_the_worktree_it_names() {
     assert!(latest(&sb, &main, "main").is_none());
 }
 
+// The timer can be in the middle of a worktree when a command is about to delete it, and may
+// have read a file before its last change.
+#[test]
+fn the_hook_waits_for_a_snapshot_that_is_being_taken() {
+    let sb = Sandbox::new();
+    let r = dirty_repo(&sb);
+    hook(&sb, &event("Stop", &r));
+    let state = sb.root.join("state");
+    let lock = files_under(&state)
+        .into_iter()
+        .find(|f| f.contains("lock/main-"))
+        .unwrap();
+    let held = std::fs::OpenOptions::new()
+        .write(true)
+        .open(state.join(lock))
+        .unwrap();
+    held.lock().unwrap();
+    write(r.join("late.txt"), "written meanwhile\n");
+
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            std::thread::sleep(std::time::Duration::from_millis(700));
+            held.unlock().unwrap();
+        });
+        hook(&sb, &bash(&r, "git clean -fd"));
+    });
+
+    let newest = newest_ref(&sb, &r, "main").unwrap();
+    assert!(sb.has(&r, &newest, "late.txt"), "{}", log(&sb));
+}
+
 #[test]
 fn nothing_it_is_given_makes_the_hook_fail() {
     let sb = Sandbox::new();

@@ -794,6 +794,7 @@ fn the_state_directory_holds_only_what_is_documented() {
         };
         // Copies on their way into the vault live in `vault/tmp/` and must be gone by now.
         let expected = file == "wt-guard/git-program"
+            || in_repo("", "/repository")
             || in_repo("/lock/", ".lock")
             || in_repo("/shadow/", ".index")
             || in_repo("/vault/objects/", "")

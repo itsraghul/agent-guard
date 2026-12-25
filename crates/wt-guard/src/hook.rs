@@ -20,15 +20,13 @@
 
 use crate::danger;
 use crate::error::{Context, Error, Result};
+use crate::log;
 use crate::reach::{self, World};
 use crate::repo::Worktree;
 use crate::snapshot::{self, Outcome};
 use crate::store;
-use crate::util;
-use crate::vault;
 use std::collections::HashSet;
 use std::fs;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::thread;
@@ -131,7 +129,7 @@ pub fn claude(input: &[u8]) {
     let event = match parse_claude(input) {
         Ok(event) => event,
         Err(e) => {
-            log(&format!("- error: {e}"));
+            log::append(LOG, &format!("- error: {e}"));
             return;
         }
     };
@@ -158,11 +156,14 @@ pub fn claude(input: &[u8]) {
         Job::Here { .. } => event.name.clone(),
         Job::Before { rule, .. } => format!("{} before `{}`", event.name, rule.label),
     };
-    log(&format!(
-        "{what} session={} {} ms: {outcome}",
-        event.session.as_deref().unwrap_or("-"),
-        started.elapsed().as_millis()
-    ));
+    log::append(
+        LOG,
+        &format!(
+            "{what} session={} {} ms: {outcome}",
+            event.session.as_deref().unwrap_or("-"),
+            started.elapsed().as_millis()
+        ),
+    );
 }
 
 /// Takes the snapshots a job asks for and describes each in a few words for the log.
@@ -184,11 +185,10 @@ fn carry_out(event: &Event, job: &Job) -> Result<Vec<String>> {
     };
     let opts = snapshot::Options {
         trigger,
-        max_file_bytes: snapshot::DEFAULT_MAX_FILE_BYTES,
-        force: false,
-        vault: Some(vault::Limits::default()),
         session: event.session.clone(),
         note,
+        patience: PATIENCE,
+        ..snapshot::Options::default()
     };
     let mut lines = Vec::new();
     // Side by side, a few at a time: the agent is waiting, and each snapshot is mostly git.
@@ -217,6 +217,13 @@ fn describe(wt: &Worktree, outcome: Result<Outcome>) -> String {
         Err(e) => format!("error for {at}: {e}"),
     }
 }
+
+const LOG: &str = "hook.log";
+
+/// How long to wait for a snapshot the timer is taking of the same worktree. The command that
+/// comes next may delete what the agent wrote since that one started. Less than the ten
+/// seconds there are, so that a slow one does not cost the other worktrees theirs.
+const PATIENCE: Duration = Duration::from_secs(4);
 
 /// More worktrees than this are not snapshotted for one command.
 const MAX_TARGETS: usize = 32;
@@ -307,35 +314,6 @@ pub fn targets(cwd: &Path, command: &str) -> Vec<Worktree> {
 
 /// Entries looked at in a named directory that is not a repository.
 const MAX_ENTRIES: usize = 1_000;
-
-const LOG_LIMIT: u64 = 1024 * 1024;
-
-/// The hook's log, or `None` when there is no state directory.
-pub fn log_path() -> Option<PathBuf> {
-    Some(agent_session::state_dir("wt-guard")?.join("hook.log"))
-}
-
-/// Appends one line to the hook log. A log that cannot be written is not an error: the
-/// hook's job is the snapshot.
-fn log(line: &str) {
-    let Some(path) = log_path() else {
-        return;
-    };
-    if let Some(dir) = path.parent() {
-        let _ = fs::create_dir_all(dir);
-    }
-    // Keep one old file, so the log never grows past twice the limit.
-    if fs::metadata(&path).is_ok_and(|m| m.len() > LOG_LIMIT) {
-        let _ = fs::rename(&path, path.with_extension("log.1"));
-    }
-    let clean: String = line
-        .chars()
-        .map(|c| if c.is_control() { ' ' } else { c })
-        .collect();
-    if let Ok(mut file) = fs::OpenOptions::new().create(true).append(true).open(&path) {
-        let _ = writeln!(file, "{} {clean}", util::utc_iso(util::now_secs()));
-    }
-}
 
 #[cfg(test)]
 mod tests {
