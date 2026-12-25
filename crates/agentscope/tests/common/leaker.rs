@@ -69,7 +69,8 @@ fn main() {
                     linger()
                 });
             }
-            // Detached. On SIGTERM, starts a new detached process and exits.
+            // Detached. On SIGTERM, starts a new detached process and exits. If there is a file
+            // with the second name and `.hold`, only once that is gone.
             "detach-respawn" => {
                 let (file, late) = (arg(), arg());
                 detach(&file, || {
@@ -162,7 +163,12 @@ fn detach(file: &str, then: impl FnOnce()) {
 
 extern "C" fn respawn(_: i32) {
     unsafe { libc::signal(libc::SIGTERM, libc::SIG_DFL) };
-    detach(ON_TERM.get().unwrap(), || {
+    let late = ON_TERM.get().unwrap();
+    write_pid(&format!("{late}.asked"));
+    while fs::exists(format!("{late}.hold")).unwrap() {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    detach(late, || {
         // Blocked while a handler runs, and inherited from there.
         unsafe {
             let mut term = std::mem::zeroed();

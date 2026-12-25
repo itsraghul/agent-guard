@@ -18,7 +18,7 @@ Not released, and not ready to rely on yet.
 | Automatic snapshots from Claude Code | Works through `wt-guard hook claude`; tried with a real session on macOS only. `wt-guard init` adds the settings |
 | A snapshot every 10 minutes | Works through `wt-guard timer on`; run by the real scheduler on macOS only. The Linux version has been checked by systemd's own file checker, not run by it |
 | Cleanup of old snapshots | Works through `wt-guard gc`. The timer runs it once a day for every repository it knows |
-| agentscope `run`, `ps`, `show`, `stop`, `sweep` | Work on macOS, with 25 tests, 15 of them against real processes. Not yet used with a real agent. On Linux it only says that it does not work there |
+| agentscope `run`, `ps`, `show`, `stop`, `sweep` | Work on macOS, with 27 tests, 17 of them against real processes. Not yet used with a real agent. On Linux it only says that it does not work there |
 
 [docs/plan.md](docs/plan.md) section 3.1 has the detail.
 

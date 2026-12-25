@@ -34,6 +34,10 @@ pub struct Stopped {
 
 pub struct Teardown {
     phase: Phase,
+    /// What the environment of everything in the session has in it.
+    mark: String,
+    /// What was running at the last pass, by unique id. `None` before the first one.
+    last: Option<Vec<u64>>,
     /// By unique id. Each process gets SIGTERM once.
     pub stopped: BTreeMap<u64, Stopped>,
     pub problems: Vec<String>,
@@ -41,11 +45,13 @@ pub struct Teardown {
 
 impl Teardown {
     /// `grace` is how long processes may take to exit by themselves.
-    pub fn begin(grace: Duration) -> Teardown {
+    pub fn begin(grace: Duration, mark: String) -> Teardown {
         Teardown {
             phase: Phase::Grace {
                 until: Instant::now() + grace,
             },
+            mark,
+            last: None,
             stopped: BTreeMap::new(),
             problems: Vec::new(),
         }
@@ -61,8 +67,18 @@ impl Teardown {
     }
 
     /// One pass, right after a full scan. True when there is nothing left to do.
-    pub fn step(&mut self, tracker: &Tracker) -> bool {
-        let running: Vec<Member> = tracker.running().into_iter().filter(|m| !m.kept).collect();
+    ///
+    /// Processes that nothing but the mark connects to the session are looked for at the start,
+    /// and again whenever one has gone: it may have started another before it went, and on a
+    /// busy machine we can be too late to see how.
+    pub fn step(&mut self, tracker: &mut Tracker, events: &Events) -> bool {
+        let mut running = to_stop(tracker);
+        let gone = |id: &u64| !running.iter().any(|m| m.id == *id);
+        if self.last.as_ref().is_none_or(|last| last.iter().any(gone)) {
+            tracker.find_marked(&self.mark, events);
+            running = to_stop(tracker);
+        }
+        self.last = Some(running.iter().map(|m| m.id).collect());
         if running.is_empty() {
             return true;
         }
@@ -99,7 +115,7 @@ impl Teardown {
     pub fn finish(&mut self, tracker: &mut Tracker, events: &Events) {
         loop {
             tracker.scan(events);
-            if self.step(tracker) {
+            if self.step(tracker, events) {
                 return;
             }
             events.wait(TICK);
@@ -138,6 +154,11 @@ impl Teardown {
             self.problems.push(text);
         }
     }
+}
+
+fn to_stop(tracker: &Tracker) -> Vec<Member> {
+    let running = tracker.running().into_iter();
+    running.filter(|m| !m.kept).collect()
 }
 
 fn label(m: &Member) -> String {

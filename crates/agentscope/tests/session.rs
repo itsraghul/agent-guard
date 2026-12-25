@@ -247,6 +247,49 @@ fn everything_the_agent_leaves_is_stopped_and_nothing_else() {
     decoy.unharmed();
 }
 
+/// The other way round: who started it is long gone, and only its environment is left.
+#[test]
+fn a_sweep_finds_a_process_by_the_session_it_was_started_in() {
+    let b = Bench::new();
+    let mut child = b.run(&[], "detach @a pid @agent linger").spawn().unwrap();
+    let (a, _) = (b.pid("a"), b.pid("agent"));
+    kill(number(&b.ledger()["monitor"]["pid"]));
+    child.kill().unwrap();
+    child.wait().unwrap();
+    let mut ledger = b.ledger();
+    ledger["processes"] = Value::Array(Vec::new());
+    fs::write(b.ledger_file(), ledger.to_string()).unwrap();
+
+    let out = b.ok(&["sweep"]);
+    assert!(!alive(a) && out.contains("stopped leaker"), "{out}");
+}
+
+/// On a busy machine the watcher can be too late to see who started a process. Here it is
+/// paused, so that it always is.
+#[test]
+fn a_process_whose_start_was_missed_during_the_stopping_is_found() {
+    let b = Bench::new();
+    fs::write(b.path("f.hold"), "").unwrap();
+    let mut cmd = b.run(
+        &[],
+        "detach-stubborn @b detach-respawn @e @f wait-for @b wait-for @e",
+    );
+    assert!(cmd.status().unwrap().success());
+    let e = b.pid("f.asked");
+    let watcher = number(&b.ledger()["monitor"]["pid"]);
+    assert_eq!(unsafe { libc::kill(watcher, libc::SIGSTOP) }, 0);
+    fs::remove_file(b.path("f.hold")).unwrap();
+    let f = b.pid("f");
+    until(|| !alive(e), "the one that was asked to exit");
+    assert_eq!(unsafe { libc::kill(watcher, libc::SIGCONT) }, 0);
+    let ended = b.ended();
+    assert!(!alive(f), "{ended:#}");
+    // Found while another one was still refusing to stop, so there was time to ask it.
+    let stopped = ended["stopped"].as_array().unwrap();
+    let hit = stopped.iter().find(|s| number(&s["pid"]) == f).unwrap();
+    assert_eq!(hit["signal"], "TERM", "{ended:#}");
+}
+
 #[test]
 fn it_works_when_the_agent_is_killed() {
     let b = Bench::new();

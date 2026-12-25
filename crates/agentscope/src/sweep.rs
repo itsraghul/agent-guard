@@ -28,7 +28,7 @@ pub fn sweep(dry_run: bool) -> Result<Vec<Ledger>, String> {
                 clean(&mut ledger, "agent and watcher were gone")?;
             } else {
                 // Nothing of it can be running, and its pids belong to others now.
-                let nothing = Teardown::begin(Duration::ZERO);
+                let nothing = Teardown::begin(Duration::ZERO, ledger.mark());
                 let nobody = Tracker::new(Vec::new(), Vec::new());
                 ledger.end("the machine was restarted", &nothing, &nobody);
                 ledger.write()?;
@@ -83,9 +83,7 @@ fn clean(ledger: &mut Ledger, reason: &str) -> Result<(), String> {
     for p in &ledger.processes {
         tracker.start_from(p.identity.pid, p.identity.id, p.kept, &events);
     }
-    tracker.scan(&events);
-    tracker.find_marked(&ledger.mark(), &events);
-    let mut teardown = Teardown::begin(Duration::ZERO);
+    let mut teardown = Teardown::begin(Duration::ZERO, ledger.mark());
     teardown.finish(&mut tracker, &events);
     ledger.end(reason, &teardown, &tracker);
     ledger.write()

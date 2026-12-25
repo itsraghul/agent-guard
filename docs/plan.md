@@ -276,7 +276,7 @@ The Docker shim, `attach --from-hook` and the idle report stay in v0.2 as in the
 How it works, where that differs from the spec:
 
 - **Topology (D5).** `run` starts a step in between, which leaves the terminal's session, starts the watcher and exits. `run` collects it, waits for the watcher to say it is ready, and then becomes the agent. The agent therefore has the pid the shell started, and no child it does not know.
-- **Descent, not tags, decides.** macOS keeps the unique id of the process that forked each process, and that survives the parent's exit. A process belongs to the session when its original parent does. The environment variable `AGENTSCOPE_SESSION` is a second way in, used when a session ends and in a sweep. macOS hides the environment of Apple's own programs, so it cannot be the only one.
+- **Descent, not tags, decides.** macOS keeps the unique id of the process that forked each process, and that survives the parent's exit. A process belongs to the session when its original parent does. The environment variable `AGENTSCOPE_SESSION` is a second way in, used in a sweep and when a session ends, and again each time one of the processes being stopped has gone: on a slow machine it can miss how a process was started. macOS hides the environment of Apple's own programs, so it cannot be the only one.
 - **Alive means the agent's process is alive.** The ledger has its pid, unique id and start time. There is no heartbeat, so a Mac that was asleep cannot make a session look dead.
 - **A restart** is recognised by the kernel's boot id. Nothing from before it is signalled.
 - **If the watcher cannot start,** the agent runs without it and the person is told.

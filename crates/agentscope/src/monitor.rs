@@ -166,6 +166,7 @@ impl Watcher {
     /// Follows the session to its end.
     fn follow(&mut self, changes: &Sender<Ledger>) -> (&'static str, Teardown) {
         let mut ending: Option<(&'static str, Teardown)> = None;
+        let mark = self.ledger.mark();
         let mut recorded: Vec<Member> = Vec::new();
         let mut next_scan = Instant::now() + POLL;
         self.tracker.scan(&self.events);
@@ -179,13 +180,15 @@ impl Watcher {
                 next_scan = now + POLL;
             }
             if ending.is_none() && !self.tracker.is_running(self.ledger.agent.id) {
-                ending = Some(("the agent exited", Teardown::begin(self.grace)));
+                ending = Some((
+                    "the agent exited",
+                    Teardown::begin(self.grace, self.ledger.mark()),
+                ));
                 // What it started last may have come after the scan above.
                 self.tracker.scan(&self.events);
-                self.tracker.find_marked(&self.ledger.mark(), &self.events);
             }
             if let Some((_, teardown)) = &mut ending
-                && teardown.step(&self.tracker)
+                && teardown.step(&mut self.tracker, &self.events)
                 && let Some(done) = ending.take()
             {
                 return done;
@@ -220,7 +223,9 @@ impl Watcher {
                     Event::Exited(pid) if pid == self.ledger.agent.pid => next_scan = now,
                     Event::Signal(libc::SIGTERM | libc::SIGINT) => {
                         ending
-                            .get_or_insert_with(|| ("stopped", Teardown::begin(Duration::ZERO)))
+                            .get_or_insert_with(|| {
+                                ("stopped", Teardown::begin(Duration::ZERO, mark.clone()))
+                            })
                             .1
                             .hurry();
                     }
