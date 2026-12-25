@@ -1,7 +1,7 @@
 [package]
 # Working name. It collides with an existing project; see docs/analysis.md, decision D1.
 name = "agentscope"
-description = "Session containment: tag, record and tear down what an agent session starts"
+description = "Session containment: record and tear down what an agent session starts"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -10,3 +10,12 @@ publish.workspace = true
 
 [dependencies]
 agent-session = { path = "../session" }
+libc = "0.2.192"
+# Reads and writes the ledger. No derive macros, so no proc-macro crates.
+serde_json = { version = "1", default-features = false, features = ["std"] }
+
+# The leaky helpers the tests run. An example, because `cargo test` builds those and
+# `cargo install` does not install them.
+[[example]]
+name = "leaker"
+path = "tests/common/leaker.rs"

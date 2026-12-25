@@ -1,6 +1,6 @@
 # Implementation plan
 
-Written 2026-12-24. It follows [analysis.md](analysis.md) and replaces the algorithm and milestones in [the spec](spec/research-2026-12.md) where they differ. wt-guard is planned in detail. agentscope is outlined, and gets its detailed plan once wt-guard's MVP has shipped and decisions D1 and D5 are made.
+Written 2026-12-24. It follows [analysis.md](analysis.md) and replaces the algorithm and milestones in [the spec](spec/research-2026-12.md) where they differ. wt-guard is planned in detail. agentscope is outlined in section 5, which also says what of it is built.
 
 Sections 2.1, 2.2, 2.4, 2.6 and 2.7 describe the code as built on 2026-12-24. Section 3.1 says which work packages are done and where the code departs from the first version of this plan.
 
@@ -150,7 +150,7 @@ crates/wt-guard/tests/
   init.rs       13 tests, one of them in a terminal
   timer.rs      11 tests, one of them for macOS only, with a stand-in for the scheduler
 crates/session/src/
-  lib.rs        state paths; later session ids and hook payload types shared with agentscope
+  lib.rs        state paths and UTC time, shared with agentscope
 ```
 
 `serde_json` (without its derive macros) is the only external crate, added for hook input. Argument parsing, JSON output, UTC dates, name hashes and file locks (in the standard library since Rust 1.89) are small hand-written pieces. I did that so the first slice would build without downloading anything I had not asked you about. `toml` is the candidate when a config file is added, and `clap` if the hand-written argument parser grows. Git is always the installed `git` binary, never a library, so behaviour matches what the user's own git does.
@@ -245,9 +245,9 @@ In priority order:
 7. `wt-guard doctor`: worktrees under temp directories, mirror remotes, and the option of a `reference-transaction` hook.
 8. Restoring merge state from the saved unmerged listing.
 
-## 5. agentscope v0.1: outline
+## 5. agentscope v0.1
 
-Before starting: decisions D1 (name) and D5 (launcher topology), and one experiment on whether macOS reports forks of processes that are not the watcher's children.
+On macOS all of it is built except the sweep's timer (section 5.1). The MCP wrapper, A4, became a project of its own, `mcp-tether`; A1 to A3 were built and measured there and copied here.
 
 One engine, two front ends. The engine holds the process table, the tracked set and the kill logic. `mcp` and `run` are thin layers over it.
 
@@ -257,13 +257,34 @@ One engine, two front ends. The engine holds the process table, the tracked set 
 | A2 | Tracker: descendants of a root, updated on fork and exit events, with a poll as fallback; environment-tag scan limited to processes not seen before | A fixture that double-forks, detaches and execs an Apple binary is in the tracked set |
 | A3 | Kill escalation: grace, SIGTERM, SIGKILL, start time rechecked before every signal, several passes until the set is empty | An untagged decoy with the same command line is never signalled |
 | A4 | `mcp -- <server>`: stdio passed through, hang-up and parent exit watched separately | An `npx`-style wrapper chain with a detached grandchild leaves no processes after the client is killed with SIGKILL |
-| A5 | Ledger v1 and its JSON Schema, written atomically | The example in the spec validates |
+| A5 | Ledger v1, written atomically | It survives being written and read; one with a missing field or another version is not acted on |
 | A6 | `run -- <agent>`: tag, detached monitor, exec; systemd scope on Linux | Exit code, Ctrl-C, Ctrl-Z and window resize behave as without the launcher; the leaker fixture leaves no tracked process 10 s after the agent exits |
 | A7 | `sweep --owner-gone` and its timer | After the agent and monitor are both killed, the next sweep clears recorded survivors and touches nothing else |
 
-A1 to A4 make a shippable MCP wrapper, which is the piece the spec keeps if the launcher does not find users. Build those first and release them alone.
+The Docker shim, `attach --from-hook` and the idle report stay in v0.2 as in the spec. `ps` is built already, because the ledger has all it needs.
 
-`ps` accounting, the Docker shim, `attach --from-hook` and the idle report stay in v0.2 as in the spec.
+### 5.1 Status on 2026-12-25
+
+| WP | State |
+|---|---|
+| A1 to A3 | Done on macOS. Linux is not started |
+| A4 | Done, in `mcp-tether` |
+| A5 | Done, without a JSON Schema |
+| A6 | Done on macOS. Ctrl-C, Ctrl-Z, resizing, the exit code and closing the window were compared with and without the launcher in a real terminal |
+| A7 | `sweep` is done, and every `run` does one. A timer is not |
+
+How it works, where that differs from the spec:
+
+- **Topology (D5).** `run` starts a step in between, which leaves the terminal's session, starts the watcher and exits. `run` collects it, waits for the watcher to say it is ready, and then becomes the agent. The agent therefore has the pid the shell started, and no child it does not know.
+- **Descent, not tags, decides.** macOS keeps the unique id of the process that forked each process, and that survives the parent's exit. A process belongs to the session when its original parent does. The environment variable `AGENTSCOPE_SESSION` is a second way in, used when a session ends and in a sweep. macOS hides the environment of Apple's own programs, so it cannot be the only one.
+- **Alive means the agent's process is alive.** The ledger has its pid, unique id and start time. There is no heartbeat, so a Mac that was asleep cannot make a session look dead.
+- **A restart** is recognised by the kernel's boot id. Nothing from before it is signalled.
+- **If the watcher cannot start,** the agent runs without it and the person is told.
+- **wt-guard is never stopped,** because it may be saving the agent's last work at that moment.
+
+Measured on an Apple Silicon Mac: starting takes 9 ms longer, the watcher uses 1.5 MB and no measurable CPU while idle, and 0.45 s of CPU for 2,000 commands.
+
+Open: a real agent session, the name (D1), Linux, and a timer for the sweep.
 
 ## 6. M0 items still open
 
