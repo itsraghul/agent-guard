@@ -115,7 +115,7 @@ crates/wt-guard/tests/
   restore.rs    11 tests
   vault.rs      16 tests
   hook.rs       13 tests, with recorded Claude Code input in fixtures/claude
-  gc.rs         16 tests, some with a git that pauses or interferes at a chosen step
+  gc.rs         22 tests, some with a git that pauses or interferes at a chosen step
 crates/session/src/
   lib.rs        state paths; later session ids and hook payload types shared with agentscope
 
@@ -146,7 +146,7 @@ Each package is done when its tests pass on macOS and Linux. The experiment scri
 
 | WP | State |
 |---|---|
-| WP0 test harness | Done. 122 tests under `cargo test`: 35 unit, 87 against real repositories. GitHub Actions runs them on macOS and Linux for every push and pull request, and checks that Rust 1.89 still builds the code |
+| WP0 test harness | Done. 128 tests under `cargo test`: 35 unit, 93 against real repositories. GitHub Actions runs them on macOS and Linux for every push and pull request, and checks that Rust 1.89 still builds the code |
 | WP1 git runner, worktree model | Done |
 | WP2 shadow index, snapshot | Done |
 | WP3 list, show, dedupe | Done. No journal: refs and trailers are the record |

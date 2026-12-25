@@ -13,7 +13,7 @@ Not released, and not ready to rely on yet.
 
 | | |
 |---|---|
-| wt-guard `snap`, `ls`, `show`, `restore` | Work, with 122 tests, 87 of them against real repositories. They run on macOS and Linux for every push |
+| wt-guard `snap`, `ls`, `show`, `restore` | Work, with 128 tests, 93 of them against real repositories. They run on macOS and Linux for every push |
 | Saving gitignored files such as `.env` | Works. Copies are kept outside git, on this machine only |
 | Automatic snapshots from Claude Code | Works through `wt-guard hook claude`; tried with a real session on macOS only. You add the settings yourself, see below |
 | Timer, and `init` to install the settings | Not built |

@@ -224,8 +224,8 @@ git worktree add ../recovered COMMIT</pre></div>
 <h2>Tested against real git, in throwaway repositories</h2>
 <div class="two">
 <div>
-<p class="fig">122 tests</p>
-<p>87 of them run the real <code>wt-guard</code> program and the installed git. No part of git is faked. Each one gets a temporary directory with its own home, settings and state folder, so your repositories and git config are never touched. <a href="https://github.com/itsraghul/agent-guard/actions/workflows/test.yml">GitHub runs them</a> on macOS and Linux for every change.</p>
+<p class="fig">128 tests</p>
+<p>93 of them run the real <code>wt-guard</code> program and the installed git. No part of git is faked. Each one gets a temporary directory with its own home, settings and state folder, so your repositories and git config are never touched. <a href="https://github.com/itsraghul/agent-guard/actions/workflows/test.yml">GitHub runs them</a> on macOS and Linux for every change.</p>
 <pre>git clone https://github.com/itsraghul/agent-guard
 cd agent-guard
 cargo test</pre>
@@ -235,8 +235,8 @@ cargo test</pre>
 <div id="bars">
 <div class="bar"><b>unit</b><div><i style="width:88%"></i>35</div><p>Command matching, limits, paths, file formats, what cleanup keeps</p></div>
 <div class="bar"><b>snapshot</b><div><i style="width:77.9%"></i>31</div><p>Index untouched, conflicts, sparse checkouts, odd files, odd settings</p></div>
+<div class="bar"><b>gc</b><div><i style="width:55.3%"></i>22</div><p>What stays, what goes, and cleanup at the same time as snapshots</p></div>
 <div class="bar"><b>vault</b><div><i style="width:40.2%"></i>16</div><p>Secrets stay out of git, damaged copies are refused, modes come back</p></div>
-<div class="bar"><b>gc</b><div><i style="width:40.2%"></i>16</div><p>What stays, what goes, and cleanup at the same time as snapshots</p></div>
 <div class="bar"><b>hook</b><div><i style="width:32.7%"></i>13</div><p>Recorded Claude Code input, bad input, time limit, which worktrees are covered</p></div>
 <div class="bar"><b>restore</b><div><i style="width:27.7%"></i>11</div><p>After <code>worktree remove</code>, <code>rm -rf</code>, branch deletion and <code>git gc</code></p></div>
 </div></div>

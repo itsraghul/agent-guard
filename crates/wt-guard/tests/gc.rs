@@ -619,3 +619,181 @@ fn a_repository_without_snapshots_is_fine() {
     assert!(!bad.ok, "a mistyped --dry-run must not clean up");
     assert!(bad.stderr.contains("unexpected argument"));
 }
+
+/// An age that puts a snapshot `minute` minutes into an hour `days` days ago, so that two of
+/// them are in the same hour whenever the test runs.
+fn within_the_hour(days: u64, minute: u64) -> u64 {
+    let now = now_secs();
+    now - ((now - days * DAY) / 3600 * 3600 + minute * 60)
+}
+
+/// The case the week of extra time is for. Without it the hour keeps its last snapshot, which
+/// is the empty one from after the reset.
+#[test]
+fn work_thrown_away_by_a_reset_can_still_be_restored_days_later() {
+    let sb = Sandbox::new();
+    let r = repo(&sb);
+    write(r.join("a.txt"), "hours of work\n");
+    write(r.join("new.txt"), "a new file\n");
+    let work = old_snap(&sb, &r, within_the_hour(3, 10));
+    sb.git(&r, &["reset", "-q", "--hard"]);
+    sb.git(&r, &["clean", "-q", "-fd"]);
+    let empty = old_snap(&sb, &r, within_the_hour(3, 20));
+    // For comparison: in this hour nothing was lost, so only its last snapshot stays.
+    write(r.join("a.txt"), "draft\n");
+    let draft = old_snap(&sb, &r, within_the_hour(2, 10));
+    write(r.join("a.txt"), "better draft\n");
+    let better = old_snap(&sb, &r, within_the_hour(2, 20));
+    twenty_recent(&sb, &r);
+
+    sb.wtg_ok(&r, &["gc"]);
+    let left = [&work, &empty, &draft, &better].map(|s| exists(&sb, &r, s));
+    assert_eq!(left, [true, true, false, true]);
+
+    let back = sb.root.join("back");
+    let id = format!("s_{}", &work[..7]);
+    sb.wtg_ok(&r, &["restore", &id, "--to", back.to_str().unwrap()]);
+    assert_eq!(read(back.join("a.txt")), "hours of work\n");
+    assert_eq!(read(back.join("new.txt")), "a new file\n");
+}
+
+#[test]
+fn a_snapshot_the_hook_took_before_a_command_stays_for_a_week() {
+    use std::io::Write;
+    let sb = Sandbox::new();
+    let r = repo(&sb);
+    write(r.join("a.txt"), "before the command\n");
+    let input = format!(
+        r#"{{"hook_event_name":"PreToolUse","session_id":"s","cwd":"{}","tool_name":"Bash","tool_input":{{"command":"git reset --hard"}}}}"#,
+        r.display()
+    );
+    let mut hook = sb
+        .wtg_cmd(&r)
+        .args(["hook", "claude"])
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    hook.stdin
+        .take()
+        .unwrap()
+        .write_all(input.as_bytes())
+        .unwrap();
+    assert!(hook.wait().unwrap().success());
+    let taken = sb.git(
+        &r,
+        &[
+            "for-each-ref",
+            "--format=%(objectname)",
+            "refs/agent-backup",
+        ],
+    );
+    let taken = backdate(&sb, &r, &taken, within_the_hour(3, 10));
+    // As many changed files as before, so only the trigger tells that something was at stake.
+    write(r.join("a.txt"), "after it\n");
+    old_snap(&sb, &r, within_the_hour(3, 20));
+    twenty_recent(&sb, &r);
+    sb.wtg_ok(&r, &["gc"]);
+    assert!(exists(&sb, &r, &taken));
+}
+
+/// Killed after the refs are gone and before the vault is swept.
+#[test]
+fn a_cleanup_that_is_killed_halfway_harms_nothing() {
+    let sb = Sandbox::new();
+    let r = repo(&sb);
+    write(r.join(".env"), "KEY=old\n");
+    let old = old_snap(&sb, &r, 40 * DAY);
+    write(r.join(".env"), "KEY=current\n");
+    twenty_recent(&sb, &r);
+    let path = git_that(&sb, "update-ref", "\"$GIT\" \"$@\"; kill -9 $PPID; exit 1");
+    let out = run(sb.wtg_cmd(&r).arg("gc").env("PATH", path));
+    assert!(!out.ok);
+    assert!(!exists(&sb, &r, &old), "it got as far as the refs");
+    assert_eq!(stored(&sb), ["KEY=current\n", "KEY=old\n"]);
+
+    // The next one is not held up by it. What was left over goes after its thirty days.
+    let out = sb.wtg_ok(&r, &["gc"]);
+    assert!(out.contains("belong to no snapshot"), "{out}");
+    let dir = state(&sb).join("vault/manifests");
+    for name in manifests(&sb) {
+        File::options()
+            .append(true)
+            .open(dir.join(name))
+            .unwrap()
+            .set_modified(SystemTime::now() - Duration::from_secs(31 * DAY))
+            .unwrap();
+    }
+    sb.wtg_ok(&r, &["gc"]);
+    assert_eq!(
+        stored(&sb),
+        ["KEY=current\n"],
+        "one in use has no age limit"
+    );
+    assert_eq!(manifests(&sb).len(), 1);
+}
+
+/// `git gc` moves refs into one packed file, and people run commands in any worktree.
+#[test]
+fn it_works_from_a_linked_worktree_and_on_packed_refs() {
+    let sb = Sandbox::new();
+    let main = repo(&sb);
+    let old = old_snap(&sb, &main, 40 * DAY);
+    twenty_recent(&sb, &main);
+    let wt = sb.root.join("fox");
+    sb.git(&main, &["worktree", "add", "-q", wt.to_str().unwrap()]);
+    sb.git(&main, &["pack-refs", "--all"]);
+    fs::create_dir(wt.join("sub")).unwrap();
+
+    let out = sb.wtg_ok(&wt.join("sub"), &["gc"]);
+    assert!(out.contains("removed 1 snapshot(s), kept 20"), "{out}");
+    assert!(!exists(&sb, &main, &old));
+}
+
+#[test]
+fn it_works_in_a_sha256_repository() {
+    let sb = Sandbox::new();
+    let r = sb.root.join("r");
+    fs::create_dir(&r).unwrap();
+    sb.git(&r, &["init", "-q", "-b", "main", "--object-format=sha256"]);
+    write(r.join(".gitignore"), ".env\n");
+    sb.commit_all(&r, "base");
+    write(r.join(".env"), "KEY=old\n");
+    let old = old_snap(&sb, &r, 40 * DAY);
+    assert_eq!(old.len(), 64);
+    write(r.join(".env"), "KEY=current\n");
+    twenty_recent(&sb, &r);
+    sb.wtg_ok(&r, &["gc"]);
+    assert!(!exists(&sb, &r, &old));
+    assert_eq!(stored(&sb), ["KEY=current\n"]);
+}
+
+#[test]
+fn files_in_the_vault_that_it_did_not_make_are_left_alone() {
+    let sb = Sandbox::new();
+    let r = repo(&sb);
+    write(r.join(".env"), "KEY=a\n");
+    sb.snap(&r);
+    let vault = state(&sb).join("vault");
+    let strange = [
+        "notes.txt",
+        "manifests/notes.txt",
+        "objects/notes.txt",
+        "objects/ab/notes.txt",
+        "objects/longer/0123456789abcdef0123456789abcdef01234567",
+    ];
+    for name in strange {
+        write(vault.join(name), "mine\n");
+        // Old enough to go, if it were taken for something of wt-guard's.
+        File::options()
+            .append(true)
+            .open(vault.join(name))
+            .unwrap()
+            .set_modified(SystemTime::now() - Duration::from_secs(90 * DAY))
+            .unwrap();
+    }
+    let out = sb.wtg_ok(&r, &["gc"]);
+    assert!(!out.contains("cannot be read"), "{out}");
+    for name in strange {
+        assert_eq!(read(vault.join(name)), "mine\n", "{name}");
+    }
+}
