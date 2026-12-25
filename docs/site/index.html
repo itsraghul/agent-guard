@@ -2,147 +2,76 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>wt-guard docs</title>
-<meta name="claude:search" content="Documentation landing page for wt-guard, a command-line tool that snapshots git worktrees so work deleted by a coding agent can be restored. Readers install it, connect it to Claude Code hooks, and learn the commands, the architecture and how it is tested. Stone, black and brick page led by a ruled ledger of files before deletion, after deletion and after restore. Also: user guide, developer docs, README site.">
+<title>wt-guard: bring back a deleted git worktree</title>
+<meta name="description" content="wt-guard snapshots the git worktree a coding agent is working in, so that one command brings it back after it was deleted. Install it, connect it to Claude Code, and see what it saves.">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;500;700&display=swap">
-<style>
-:root{color-scheme:light dark;
---bg:light-dark(#e7e4df,#171513);--ink:light-dark(#141210,#f2eee8);--soft:light-dark(#57514a,#b5ada3);
---panel:light-dark(#fff,#24201d);--rule:light-dark(#141210,#6b635a);--hair:light-dark(#cfc9c0,#3b3530);
---brick:light-dark(#c8371e,#c8371e);--hot:light-dark(#b02c15,#ff8a70);--code:light-dark(#171513,#0d0c0b)}
-:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
-*{box-sizing:border-box;min-width:0}
-html{scroll-padding-top:72px}
-body{margin:0;background:var(--bg);color:var(--ink);font:16.5px/1.55 "Schibsted Grotesk",system-ui,sans-serif;overflow-x:clip}
-section,header,footer{padding:clamp(36px,5vw,72px) max(5vw,16px)}
-section>*,header>*,footer>*{max-width:1240px;margin-inline:auto}
-.white{background:var(--panel)}
-h1{font-size:clamp(34px,5vw,52px);line-height:1.05;margin:0 0 18px;letter-spacing:-.02em;text-wrap:balance}
-h2{font-size:clamp(27px,3.4vw,38px);line-height:1.1;margin:0 0 12px;letter-spacing:-.015em;text-wrap:balance}
-h3{font-size:19px;line-height:1.3;margin:0 0 6px}
-p,ul{margin:0 0 14px;max-width:68ch}ul{padding-left:20px}li{margin-bottom:6px}
-section>p{max-width:1240px}section>p>span{display:block;max-width:68ch}
-a{color:inherit;text-underline-offset:3px}a:focus-visible,button:focus-visible,pre:focus-visible{outline:3px solid var(--hot);outline-offset:2px}
-code,pre{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.88em}code{overflow-wrap:anywhere}
-nav{position:static;background:var(--ink);color:var(--bg);display:flex;gap:4px;overflow-x:auto;padding:0 max(5vw,16px)}
-nav a{flex:none;padding:12px 12px;min-height:44px;text-decoration:none;font-weight:500;font-size:15px}
-nav a:first-child{font-weight:700;padding-left:0}nav a:hover{text-decoration:underline}
-@media(min-width:900px){nav{position:sticky;top:0;z-index:2}}
-.hero{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:clamp(24px,4vw,64px);align-items:end}
-.lead{font-size:19px;line-height:1.5}
-.note{border-top:2px solid var(--rule);padding-top:10px;color:var(--soft);font-size:15px;margin:0}
-.go{display:flex;flex-wrap:wrap;gap:10px;margin:0 0 26px}
-.go a{padding:11px 18px;min-height:44px;font-weight:700;text-decoration:none;border:2px solid var(--ink)}
-.go a:first-child{background:var(--brick);border-color:var(--brick);color:#fff}
-table{width:100%;border-collapse:collapse;text-align:left}
-th,td{padding:11px 12px 11px 0;border-bottom:1px solid var(--hair);vertical-align:top}
-thead th{border-bottom:2px solid var(--rule);font-size:14.5px;vertical-align:bottom}
-.ledger{background:var(--panel);border-top:6px solid var(--ink)}
-.ledger th,.ledger td{padding:12px 14px}
-.ledger small{display:block;color:var(--soft);font-weight:400;font-size:13.5px}
-.ledger tbody th{font-weight:500}.ledger tr>:nth-child(3){background:var(--brick);color:#fff;border-color:#dd6a55}
-.ledger td:last-child{font-weight:700}.ledger tr:last-child td:last-child{font-weight:400;color:var(--soft)}
-.ledger code{overflow-wrap:normal}.stack td:last-child code{white-space:nowrap}
-.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:28px clamp(24px,4vw,56px)}
-.step{display:grid;grid-template-columns:minmax(0,4fr) minmax(0,8fr);gap:8px clamp(20px,4vw,56px);border-top:2px solid var(--rule);padding:18px 0 22px}
-.box{position:relative;margin:0 0 12px}
-pre{background:var(--code);color:#f2eee8;margin:0;padding:16px 84px 16px 16px;overflow-x:auto;line-height:1.5;font-size:14px}
-.box button{position:absolute;top:0;right:0;min-height:44px;min-width:68px;border:0;background:#3b3530;color:#fff;font:500 14px "Schibsted Grotesk",system-ui,sans-serif;cursor:pointer}
-.box button:hover{background:var(--brick)}
-.map{display:grid;grid-template-columns:minmax(0,1fr) 92px minmax(0,1fr) 92px minmax(0,1fr);margin:24px auto 10px;align-items:stretch}
-.map>div{background:var(--bg);border-top:6px solid var(--ink);padding:16px}
-.map>.keep{border-color:var(--brick)}
-.map>span{display:flex;flex-direction:column;align-items:center;justify-content:center;font-size:14px;text-align:center;line-height:1.25}
-.map>span::after{content:"→";font-size:28px;line-height:1}
-.map ul{list-style:none;padding:0;margin:10px 0 0}.map li{border-top:1px solid var(--hair);padding:8px 0;margin:0;font-size:15px}
-.map li b{display:block}
-figure{margin:0}figcaption{color:var(--soft);font-size:15px;max-width:68ch}
-svg{display:block;width:100%;height:auto;max-width:560px}
-ol.run{list-style:none;padding:0;margin:0}ol.run li{border-top:1px solid var(--hair);padding:10px 0;margin:0}ol.run li:first-child{border-top:2px solid var(--rule)}
-.bar{display:grid;grid-template-columns:112px minmax(0,1fr);gap:4px 16px;padding:12px 0;border-top:1px solid var(--hair)}
-.bar:first-child{border-top:2px solid var(--rule)}
-.bar i{display:block;height:22px;background:var(--ink)}.bar b{font-size:16px}
-.bar div{display:flex;align-items:center;gap:10px}.bar p{grid-column:2;margin:0;font-size:15px;color:var(--soft)}
-.fig{font-size:clamp(48px,8vw,92px);font-weight:700;line-height:1;letter-spacing:-.03em;margin:0 0 6px}
-.red{background:var(--brick);color:#fff}.red li{border-top:1px solid #e48a78;padding:12px 0;margin:0}
-.red ul{list-style:none;padding:0;columns:2;column-gap:clamp(24px,4vw,56px);max-width:1240px}.red li{break-inside:avoid}.red code{font-size:.86em}
-footer{background:var(--code);color:#f2eee8;font-size:15px}footer p{margin:0;max-width:1240px}
-@media(max-width:820px){.hero,.two,.step{grid-template-columns:minmax(0,1fr)}.map{grid-template-columns:minmax(0,1fr)}.map>span{padding:8px;flex-direction:row;gap:8px}.map>span::after{content:"↓"}.red ul{columns:1}}
-@media(max-width:600px){.ledger{font-size:14px}.ledger th,.ledger td{padding:10px 6px}.ledger code{font-size:12px;overflow-wrap:normal}.box:not([data-plain]){display:flex;flex-direction:column;background:var(--code)}.box button{position:static;order:-1;align-self:flex-end}.box pre{padding-right:16px}.bar{grid-template-columns:76px minmax(0,1fr)}
-.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--hair)}.stack td{border:0;padding:3px 0}}
-</style>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;600&display=swap">
+<link rel="stylesheet" href="style.css">
 </head>
 <body>
-<nav aria-label="Sections"><a href="#top">wt-guard</a><a href="#install">Install</a><a href="#use">Use it</a><a href="#hooks">Claude Code</a><a href="#timer">Timer</a><a href="#saved">What is saved</a><a href="#architecture">Architecture</a><a href="#testing">Testing</a><a href="#limits">Limits</a><a href="#remove">Remove</a></nav>
+<div class="page">
+<nav aria-label="Docs">
+<a class="brand" href="./">wt-guard</a>
+<a href="#install">Install</a>
+<a href="#hooks">Claude Code</a>
+<a href="#timer">Timer</a>
+<a href="#commands">Commands</a>
+<a href="#saved">What is saved</a>
+<a href="#limits">Limits</a>
+<a href="#remove">Clean up</a>
+<div class="pages"><a href="how-it-works.html">How it works</a><a href="https://github.com/itsraghul/agent-guard">GitHub</a></div>
+</nav>
 
-<header id="top"><div class="hero">
-<div>
+<main>
+<header>
 <h1>Bring back a deleted git worktree</h1>
-<p class="lead">wt-guard snapshots the worktree a coding agent is working in. If the agent, a cleanup or you delete it, one command rebuilds it: edits, staged changes, untracked files, even <code>.env</code>.</p>
-<p class="go"><a href="#install">Install it</a><a href="#architecture">How it works</a></p>
-<p class="note">Early version, not released. The tests pass on macOS and Linux, but it has little real use behind it. Don't make it your only backup yet.</p>
-</div>
-<table class="ledger">
-<thead><tr><th>In the worktree</th><th>Snapshot</th><th>Worktree deleted</th><th>After restore</th></tr></thead>
-<tbody>
-<tr><th><code>main.rs</code><small>edited</small></th><td>Git</td><td>Gone</td><td>Back</td></tr>
-<tr><th><code>plan.txt</code><small>staged</small></th><td>Git</td><td>Gone</td><td>Back, staged</td></tr>
-<tr><th><code>todo.txt</code><small>untracked</small></th><td>Git</td><td>Gone</td><td>Back</td></tr>
-<tr><th><code>.env</code><small>gitignored</small></th><td>Vault</td><td>Gone</td><td>Back, same mode</td></tr>
-<tr><th><code>node_modules/</code><small>gitignored, heavy</small></th><td>Named only</td><td>Gone</td><td>Reinstall it</td></tr>
-</tbody></table>
-</div></header>
-
-<section id="install" class="white">
-<h2>Install from source</h2>
-<p><span>There is no ready-made download yet, so cargo builds it on your machine. You need git and Rust 1.89 or newer.</span></p>
-<div class="step"><div><h3>Build and install</h3><p>Run this anywhere. It puts <code>wt-guard</code> in <code>~/.cargo/bin</code>. Run it again to update.</p></div>
-<div><pre>cargo install --locked --git https://github.com/itsraghul/agent-guard wt-guard</pre></div></div>
-<div class="step"><div><h3>Check that your shell finds it</h3><p>Keep this path. The Claude Code settings may need it.</p></div>
-<div><pre>command -v wt-guard</pre></div></div>
-<div class="step"><div><h3>Take a first snapshot</h3><p>Run it in any git worktree. The main checkout counts as one.</p></div>
-<div><pre>wt-guard snap</pre></div></div>
-</section>
-
-<section id="use">
-<h2>Snapshot, find, restore</h2>
-<p><span>This is a full round trip. The worktree and its branch were deleted between the first and second commands.</span></p>
-<div class="box" data-plain><pre>$ wt-guard snap
+<p class="lead">wt-guard snapshots the worktree a coding agent is working in. If it gets deleted, one command rebuilds it: edits, staged changes, untracked files, even <code>.env</code>.</p>
+<pre data-plain>$ wt-guard snap
 snapshot s_93e875e: 2 changed file(s) in /work/fix-cart
   ignored files: 2 saved, 1 left out (`wt-guard show s_93e875e` lists them)
 
+<span class="gone"># now the worktree and its branch are deleted</span>
+
 $ wt-guard ls
 ID         WHEN      WORKTREE        TRIGGER  FILES  IGNORED  STATUS
-s_93e875e  just now  /work/fix-cart  manual   2      2        worktree MISSING
+s_93e875e  just now  /work/fix-cart  manual   2      2        worktree <span class="gone">MISSING</span>
 
 $ wt-guard restore s_93e875e --to ../fix-cart
-restored s_93e875e to /work/fix-cart (branch wt-restored/fix-cart)
+<span class="back">restored s_93e875e to /work/fix-cart (branch wt-restored/fix-cart)</span>
 restored 2 ignored file(s) from the vault
-note: 1 ignored path(s) were not saved; see `wt-guard show s_93e875e`</pre></div>
-<table class="stack">
-<thead><tr><th>Command</th><th>What it does</th></tr></thead>
-<tbody>
-<tr><td><code>wt-guard snap [PATH]</code></td><td>Snapshots the worktree containing PATH, or the current one. Adds nothing if nothing changed. Options: <code>--force</code>, <code>--no-vault</code>, <code>--max-file-mb N</code>, <code>--trigger NAME</code>, <code>--quiet</code>. With <code>--all</code> instead of PATH: every worktree of every repository you used wt-guard in.</td></tr>
-<tr><td><code>wt-guard ls</code></td><td>Lists this repository's snapshots, deleted worktrees first. <code>--json</code> for scripts.</td></tr>
-<tr><td><code>wt-guard show ID</code></td><td>Shows what a snapshot holds and what it left out.</td></tr>
-<tr><td><code>wt-guard restore ID --to DIR</code></td><td>Rebuilds the worktree in a new or empty directory, on a new branch. <code>--branch NAME</code> names the branch, <code>--dry-run</code> only prints the steps.</td></tr>
-<tr><td><code>wt-guard init</code></td><td>Adds wt-guard to Claude Code's hooks. <code>--dry-run</code> only shows the change, <code>--yes</code> does not ask. <a href="#hooks">Details</a></td></tr>
-<tr><td><code>wt-guard timer on</code></td><td>Snapshots all worktrees every 10 minutes. Also <code>timer off</code> and <code>timer status</code>. <a href="#timer">Details</a></td></tr>
-<tr><td><code>wt-guard gc</code></td><td>Removes old snapshots of this repository. <code>--dry-run</code> only lists them. <a href="#remove">What it keeps</a></td></tr>
-<tr><td><code>wt-guard hook claude</code></td><td>For Claude Code's hook settings. You don't run it by hand.</td></tr>
-</tbody></table>
-<p style="margin-top:14px"><span>Run <code>ls</code>, <code>show</code> and <code>restore</code> from any checkout of the same repository. Exit codes are 0 for success, 1 for failure and 2 for a wrong command line.</span></p>
+note: 1 ignored path(s) were not saved; see `wt-guard show s_93e875e`</pre>
+<p class="soft">Early version, not released. The tests pass on macOS and Linux, but it has little real use behind it. Don't make it your only backup yet.</p>
+</header>
+
+<section id="install">
+<h2>Install</h2>
+<p>You need git and Rust 1.89 or newer. Cargo builds it on your machine and puts it in <code>~/.cargo/bin</code>. Run the same command again to update.</p>
+<pre>cargo install --locked --git https://github.com/itsraghul/agent-guard wt-guard</pre>
+<p>Then take a first snapshot in any git worktree. The main checkout counts as one.</p>
+<pre>wt-guard snap</pre>
 </section>
 
-<section id="hooks" class="white">
+<section id="hooks">
 <h2>Snapshot automatically with Claude Code</h2>
-<p><span>Claude Code can run wt-guard for you through its hooks. One command sets that up, for every repository you use Claude Code in.</span></p>
-<div class="step"><div><h3>Add the hooks</h3><p>It shows what it adds to Claude Code's settings and asks before it writes. Your own settings and hooks stay as they are, and the old file is kept beside the new one.</p></div>
-<div><pre>wt-guard init</pre></div></div>
-<h3 style="margin-top:20px">Or add them by hand</h3>
-<p>Merge this into <code>~/.claude/settings.json</code>. If the file already has a <code>hooks</code> part, add these entries to it and keep yours. Use the full path to <code>wt-guard</code> in each command, because an app started from the desktop may not find it otherwise.</p>
-<pre id="settings">{
+<p>One command connects wt-guard to Claude Code, for every repository. It shows what it adds to the settings and asks first. Your own settings stay as they are, and the old file is kept beside the new one.</p>
+<pre>wt-guard init</pre>
+<p>From then on it takes a snapshot, if something changed:</p>
+<ul>
+<li>when a session starts or ends, and after every turn;</li>
+<li>just before a shell command that can destroy work, such as <code>rm -r</code>, <code>find -delete</code>, <code>git clean</code>, <code>git reset --hard</code> or <code>git worktree remove</code>. That covers the current worktree and every worktree the command could delete.</li>
+</ul>
+<p>It never blocks the agent or prints anything. A harmless command waits about 4 ms. A destructive one waited about 0.25 s on a 50,000-file repository, and never waits more than 10 seconds. Snapshots and errors are listed in <code>~/.local/state/wt-guard/hook.log</code>.</p>
+
+<details>
+<summary>Check that the hook works</summary>
+<p>This sends the hook a made-up event from the current worktree. The list should then show a <code>claude:stop</code> snapshot, unless nothing changed since the last one.</p>
+<pre>echo "{\"hook_event_name\":\"Stop\",\"cwd\":\"$PWD\"}" | wt-guard hook claude
+wt-guard ls</pre>
+</details>
+<details>
+<summary>Add the hooks by hand</summary>
+<p>Merge this into <code>~/.claude/settings.json</code>. If the file already has a <code>hooks</code> part, add these entries and keep yours. Write the full path to <code>wt-guard</code> in each command, because an app started from the desktop may not find it otherwise. <code>command -v wt-guard</code> prints it.</p>
+<pre>{
   "hooks": {
     "SessionStart": [{ "hooks": [{ "type": "command", "command": "wt-guard hook claude", "async": true }] }],
     "PreToolUse": [{ "matcher": "Bash", "hooks": [{ "type": "command", "command": "wt-guard hook claude", "timeout": 15 }] }],
@@ -151,142 +80,75 @@ note: 1 ignored path(s) were not saved; see `wt-guard show s_93e875e`</pre></div
     "SessionEnd": [{ "hooks": [{ "type": "command", "command": "wt-guard hook claude", "timeout": 15 }] }]
   }
 }</pre>
-<div class="two" style="margin-top:28px">
-<div><h3>When it snapshots</h3><ul>
-<li>When a session starts or ends, and after every turn, if something changed.</li>
-<li>Just before a shell command that can destroy work: <code>rm -r</code>, <code>find -delete</code>, <code>git clean</code>, <code>git reset --hard</code>, <code>git worktree remove</code>, and git commands that discard changes. It covers the current worktree and every worktree the command could delete.</li>
-</ul></div>
-<div><h3>What the agent notices</h3><ul>
-<li>Nothing is blocked or printed. The hook always exits 0.</li>
-<li>A harmless command waits about 4 ms. A destructive one waited about 0.25 s on a 50,000-file repository.</li>
-<li>It gives up after 10 seconds when the agent is waiting. Every snapshot and error is in <code>~/.local/state/wt-guard/hook.log</code>.</li>
-</ul></div></div>
-<div class="step"><div><h3>Check the hook</h3><p>This sends the hook a made-up event from the current worktree. The list should then show a <code>claude:stop</code> snapshot, unless nothing changed since the last one.</p></div>
-<div><pre>echo "{\"hook_event_name\":\"Stop\",\"cwd\":\"$PWD\"}" | wt-guard hook claude
-wt-guard ls</pre></div></div>
-<div class="step"><div><h3>Another agent, or a script</h3><p>Only Claude Code has its own hook command. Anything else that can run a command can call <code>snap</code>. The trigger name shows up in <code>ls</code>.</p></div>
-<div><pre>wt-guard snap /path/to/worktree --quiet --trigger my-script</pre></div></div>
+</details>
+<details>
+<summary>Use it with another agent, or a script</summary>
+<p>Only Claude Code has its own hook command. Anything else that can run a command can call <code>snap</code>. The trigger name shows up in <code>wt-guard ls</code>.</p>
+<pre>wt-guard snap /path/to/worktree --quiet --trigger my-script</pre>
+</details>
 </section>
 
-<section id="timer" class="white" style="padding-top:0">
+<section id="timer">
 <h2>Snapshot every 10 minutes</h2>
-<p><span>The hooks see what Claude Code does. The timer covers the rest: a script, another program, an agent without hooks.</span></p>
-<div class="step"><div><h3>Turn it on</h3><p>It says what it sets up and asks first. macOS may tell you that a background item was added.</p></div>
-<div><pre>wt-guard timer on</pre></div></div>
-<div class="step"><div><h3>See what it does</h3><p>Shows the last run and the repositories it watches. Every run is a line in <code>~/.local/state/wt-guard/timer.log</code>.</p></div>
-<div><pre>wt-guard timer status</pre></div></div>
-<ul style="margin-top:20px">
+<p>The hooks see what Claude Code does. The timer covers the rest: a script, another program, an agent without hooks. It says what it sets up and asks first. macOS may tell you that a background item was added.</p>
+<pre>wt-guard timer on</pre>
+<ul>
 <li>It watches every worktree of each repository wt-guard has taken a snapshot in, and no other repository. An unchanged worktree gets no new snapshot.</li>
 <li>Once a day it also removes old snapshots. <a href="#remove">What it keeps</a></li>
 <li>On macOS it leaves out repositories in Desktop, Documents, Downloads, iCloud and on other disks, because macOS would ask for permission. The hooks still cover them.</li>
 </ul>
+<p><code>wt-guard timer status</code> shows the last run and the repositories it watches. Every run is a line in <code>~/.local/state/wt-guard/timer.log</code>.</p>
+</section>
+
+<section id="commands">
+<h2>Commands</h2>
+<table class="commands">
+<tbody>
+<tr><th scope="row"><code>wt-guard snap [PATH]</code></th><td>Snapshots the worktree containing PATH, or the current one. Adds nothing if nothing changed.</td></tr>
+<tr><th scope="row"><code>wt-guard ls</code></th><td>Lists this repository's snapshots, deleted worktrees first.</td></tr>
+<tr><th scope="row"><code>wt-guard show ID</code></th><td>Shows what a snapshot holds and what it left out.</td></tr>
+<tr><th scope="row"><code>wt-guard restore ID --to DIR</code></th><td>Rebuilds the worktree in a new or empty directory, on a new branch.</td></tr>
+<tr><th scope="row"><code>wt-guard init</code></th><td>Adds wt-guard to Claude Code's hooks.</td></tr>
+<tr><th scope="row"><code>wt-guard timer on</code></th><td>Snapshots all worktrees every 10 minutes. Also <code>timer off</code> and <code>timer status</code>.</td></tr>
+<tr><th scope="row"><code>wt-guard gc</code></th><td>Removes old snapshots of this repository.</td></tr>
+</tbody></table>
+<p>Run <code>ls</code>, <code>show</code> and <code>restore</code> from any checkout of the same repository.</p>
+<details>
+<summary>All options</summary>
+<table class="commands">
+<tbody>
+<tr><th scope="row"><code>snap --all</code></th><td>Instead of PATH: every worktree of every repository you used wt-guard in.</td></tr>
+<tr><th scope="row"><code>snap --force</code></th><td>Adds a snapshot even if nothing changed.</td></tr>
+<tr><th scope="row"><code>snap --no-vault</code></th><td>Leaves gitignored files out.</td></tr>
+<tr><th scope="row"><code>snap --max-file-mb N</code></th><td>The size limit for untracked files. The default is 50.</td></tr>
+<tr><th scope="row"><code>snap --trigger NAME</code></th><td>A name for what caused the snapshot, shown by <code>ls</code>.</td></tr>
+<tr><th scope="row"><code>snap --quiet</code></th><td>Prints less, for scripts.</td></tr>
+<tr><th scope="row"><code>ls --json</code></th><td>Output for scripts.</td></tr>
+<tr><th scope="row"><code>restore --branch NAME</code></th><td>Names the new branch.</td></tr>
+<tr><th scope="row"><code>--dry-run</code></th><td>For <code>restore</code>, <code>gc</code>, <code>init</code> and <code>timer on</code>: shows what would happen and changes nothing.</td></tr>
+<tr><th scope="row"><code>--yes</code></th><td>For <code>init</code> and <code>timer on</code>: does not ask first.</td></tr>
+<tr><th scope="row"><code>hook claude</code></th><td>For Claude Code's settings. You don't run it by hand.</td></tr>
+</tbody></table>
+<p>Exit codes are 0 for success, 1 for failure and 2 for a wrong command line.</p>
+</details>
 </section>
 
 <section id="saved">
-<h2>What a snapshot saves, and what it leaves out</h2>
-<p><span>Every path left out is named by <code>snap</code> or <code>show</code>. Nothing is dropped silently.</span></p>
-<table class="stack">
-<thead><tr><th>Kind of file</th><th>Saved?</th><th>Detail</th></tr></thead>
+<h2>What is saved</h2>
+<p>Every path left out is named by <code>snap</code> or <code>show</code>. Nothing is dropped silently.</p>
+<table>
+<thead><tr><th scope="col">Kind of file</th><th scope="col">Saved</th><th scope="col">Detail</th></tr></thead>
 <tbody>
-<tr><td>Tracked files and staged changes</td><td><b>Yes</b></td><td>As they are on disk, with staged and unstaged kept apart.</td></tr>
-<tr><td>Untracked files</td><td><b>Up to 50 MB each</b></td><td>Change the limit with <code>--max-file-mb</code>. A staged file is saved at any size.</td></tr>
-<tr><td>Gitignored files</td><td><b>Up to 5 MiB each</b></td><td>At most 50 MiB and 2,000 files a snapshot. <code>.env</code>, <code>.env.*</code> and <code>*.local</code> go in first.</td></tr>
-<tr><td>Rebuildable directories</td><td><b>No</b></td><td>Ignored <code>node_modules</code>, <code>target</code>, <code>dist</code>, <code>build</code>, <code>.venv</code> and similar. So is any ignored directory with more than 2,000 files.</td></tr>
-<tr><td>Nested repositories</td><td><b>No</b></td><td>Commit and push inside them. For a submodule, only the commit it was at is saved.</td></tr>
-<tr><td>Unreadable files, sockets, pipes</td><td><b>No</b></td><td>Also the few paths git refuses to store.</td></tr>
+<tr><th scope="row">Tracked files and staged changes</th><td class="back">Yes</td><td>As they are on disk, with staged and unstaged kept apart.</td></tr>
+<tr><th scope="row">Untracked files</th><td class="back">Up to 50&nbsp;MB each</td><td>Change the limit with <code>--max-file-mb</code>. A staged file is saved at any size.</td></tr>
+<tr><th scope="row">Gitignored files</th><td class="back">Up to 5&nbsp;MiB each</td><td>At most 50 MiB and 2,000 files a snapshot. <code>.env</code>, <code>.env.*</code> and <code>*.local</code> go in first.</td></tr>
+<tr><th scope="row">Rebuildable directories</th><td class="gone">No</td><td>Ignored <code>node_modules</code>, <code>target</code>, <code>dist</code>, <code>build</code>, <code>.venv</code> and similar, and any ignored directory with more than 2,000 files.</td></tr>
+<tr><th scope="row">Nested repositories</th><td class="gone">No</td><td>Commit and push inside them. For a submodule, only the commit it was at is saved.</td></tr>
+<tr><th scope="row">Unreadable files, sockets, pipes</th><td class="gone">No</td><td>Also the few paths git refuses to store.</td></tr>
 </tbody></table>
 </section>
 
-<section id="architecture" class="white">
-<h2>Architecture: git holds the snapshot, a vault holds the secrets</h2>
-<p><span>Deleting a worktree removes the first box only. The other two are outside it, so the snapshot survives.</span></p>
-<figure><div class="map" role="group" aria-label="wt-guard reads the worktree, builds the snapshot in its own folder and writes it to the shared git repository">
-<div><h3>Your worktree</h3>Read, never changed.<ul><li><b>Working tree</b>Files as they are on disk</li><li><b>Index</b>What you have staged</li></ul></div>
-<span>reads</span>
-<div class="keep"><h3>wt-guard's folder</h3><code>~/.local/state/wt-guard</code><ul><li><b>Shadow index</b>A private copy of your index, where the snapshot is built</li><li><b>Vault</b>Copies of gitignored files, readable by you only</li></ul></div>
-<span>writes</span>
-<div class="keep"><h3>The shared repository</h3>One <code>.git</code> for all worktrees.<ul><li><b>Objects</b>The files and two commits</li><li><b>refs/agent-backup/</b>One ref per snapshot, so git never cleans it up</li></ul></div>
-</div><figcaption>Gitignored files stay out of git because refs can be pushed, and a secret must not travel with them. The cost: those copies exist on this machine only.</figcaption></figure>
-
-<div class="two" style="margin-top:44px">
-<div><h3>How a snapshot is taken</h3><ol class="run">
-<li><b>Lock.</b> One snapshot of a worktree at a time. A second caller steps aside; a hook waits up to 4 seconds.</li>
-<li><b>Read.</b> Branch, index, changed files, new files and ignored files are read side by side.</li>
-<li><b>Build.</b> The shadow index becomes a git tree. Ignored files go to the vault, named by content hash, so the same content is stored once.</li>
-<li><b>Compare.</b> If nothing differs from the last snapshot, stop here.</li>
-<li><b>Commit.</b> Write two commits and one ref. Your branch, stash and index don't move.</li>
-</ol></div>
-<div><h3>What it looks like in git</h3><figure>
-<svg viewBox="0 0 440 216" role="img" aria-label="The snapshot commit has your last commit as first parent and the index commit as second parent; a ref points at the snapshot" font-family="Schibsted Grotesk, system-ui, sans-serif" font-size="14" fill="currentColor">
-<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker></defs>
-<g stroke="currentColor" stroke-width="1.5" fill="none" marker-end="url(#arrow)"><path d="M280 142H134"/><path d="M291 131L223 74"/><path d="M192 74L132 129"/><path d="M302 52V122" stroke-dasharray="4 4"/></g>
-<circle cx="116" cy="142" r="15"/><circle cx="208" cy="60" r="15" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="302" cy="142" r="19" fill="#c8371e"/>
-<text x="116" y="180" text-anchor="middle">Your last commit</text><text x="190" y="34" text-anchor="middle">Index commit</text><text x="302" y="184" text-anchor="middle" font-weight="700">Snapshot</text><text x="302" y="202" text-anchor="middle" font-size="13">working tree</text>
-<text x="350" y="42" text-anchor="middle">refs/agent-backup/…</text></svg>
-<figcaption>This is the layout <code>git stash</code> uses, so you can recover without wt-guard. You get everything except the ignored files.</figcaption></figure>
-<pre style="margin-top:14px">git for-each-ref refs/agent-backup
-git worktree add ../recovered COMMIT</pre></div>
-</div>
-
-<h3 style="margin-top:36px">Where the code is</h3>
-<table class="stack"><thead><tr><th>File in <code>crates/wt-guard/src</code></th><th>Responsibility</th></tr></thead><tbody>
-<tr><td><code>main.rs</code></td><td>Command line and exit codes</td></tr>
-<tr><td><code>hook.rs</code>, <code>danger.rs</code>, <code>reach.rs</code></td><td>The Claude Code hook; which shell commands can destroy work, and what they could reach</td></tr>
-<tr><td><code>init.rs</code>, <code>json_edit.rs</code></td><td>Adding the hooks to a settings file without disturbing the rest of it</td></tr>
-<tr><td><code>snapshot.rs</code>, <code>shadow.rs</code></td><td>Taking a snapshot; the private index it is built in</td></tr>
-<tr><td><code>vault.rs</code></td><td>Gitignored files: selection, limits, storage and restore</td></tr>
-<tr><td><code>store.rs</code>, <code>restore.rs</code></td><td>Reading snapshots back from refs; rebuilding a worktree</td></tr>
-<tr><td><code>gc.rs</code>, <code>lock.rs</code></td><td>Which old snapshots go; keeping cleanup apart from running snapshots</td></tr>
-<tr><td><code>timer.rs</code>, <code>registry.rs</code></td><td>The round every 10 minutes and the files that start it; which repositories are known</td></tr>
-<tr><td><code>git.rs</code>, <code>repo.rs</code></td><td>The only place that starts git, with a clean environment; finding worktrees</td></tr>
-</tbody></table>
-</section>
-
-<section id="testing">
-<h2>Tested against real git, in throwaway repositories</h2>
-<div class="two">
-<div>
-<p class="fig">181 tests</p>
-<p>121 of them run the real <code>wt-guard</code> program and the installed git. No part of git is faked. Each one gets a temporary directory with its own home, settings and state folder, so your repositories and git config are never touched. <a href="https://github.com/itsraghul/agent-guard/actions/workflows/test.yml">GitHub runs them</a> on macOS and Linux for every change.</p>
-<pre>git clone https://github.com/itsraghul/agent-guard
-cd agent-guard
-cargo test</pre>
-<p style="margin-top:14px">To run one group, name its file:</p>
-<pre>cargo test -p wt-guard --test hook</pre>
-</div>
-<div id="bars">
-<div class="bar"><b>unit</b><div><i style="width:88%"></i>60</div><p>Command matching, what a command could reach, limits, paths, file formats, what cleanup keeps</p></div>
-<div class="bar"><b>snapshot</b><div><i style="width:45.5%"></i>31</div><p>Index untouched, conflicts, sparse checkouts, odd files, odd settings</p></div>
-<div class="bar"><b>gc</b><div><i style="width:32.3%"></i>22</div><p>What stays, what goes, and cleanup at the same time as snapshots</p></div>
-<div class="bar"><b>vault</b><div><i style="width:23.5%"></i>16</div><p>Secrets stay out of git, damaged copies are refused, modes come back</p></div>
-<div class="bar"><b>hook</b><div><i style="width:24.9%"></i>17</div><p>Recorded Claude Code input, bad input, time limit, which worktrees are covered</p></div>
-<div class="bar"><b>init</b><div><i style="width:19.1%"></i>13</div><p>Settings kept byte for byte, asking first, files it can't read, the command really works</p></div>
-<div class="bar"><b>timer</b><div><i style="width:16.1%"></i>11</div><p>Every known worktree covered, stuck repositories passed over, turning it on and off</p></div>
-<div class="bar"><b>restore</b><div><i style="width:16.1%"></i>11</div><p>After <code>worktree remove</code>, <code>rm -rf</code>, branch deletion and <code>git gc</code></p></div>
-</div></div>
-<div class="two" style="margin-top:40px">
-<div><h3>Do the tests catch mistakes?</h3><p>147 safeguards were taken out of the code, one at a time. For 142 of them a test failed, as it should. The other five are precautions no test could trigger on the test machine; <code>docs/plan.md</code> lists them.</p></div>
-<div><h3>Did it work with a real agent?</h3><p>Yes, on macOS. Claude Code 2.1.334 ran with the hooks that <code>wt-guard init</code> added, with a small script standing in for the model. It removed a worktree. The hook had snapshotted it first, and restore brought it back with its <code>.env</code>.</p></div>
-</div>
-<div class="step" style="margin-top:20px"><div><h3>Add a test</h3><p>Put it in a file under <code>crates/wt-guard/tests</code>. The <code>Sandbox</code> helper makes the repository and runs the program.</p></div>
-<div><pre>#[test]
-fn an_untracked_file_comes_back() {
-    let sb = Sandbox::new();
-    let repo = sb.repo("demo");
-    write(repo.join("a.txt"), "one\n");
-    sb.commit_all(&amp;repo, "base");
-    write(repo.join("new.txt"), "unsaved work\n");
-
-    let commit = sb.snap(&amp;repo);
-
-    assert_eq!(sb.blob(&amp;repo, &amp;commit, "new.txt"), "unsaved work");
-}</pre></div></div>
-<div class="step"><div><h3>Measure the speed</h3><p>Each script builds a 50,000-file repository in a temporary directory. They also need python3 and perl.</p></div>
-<div><pre>sh experiments/bench/hook-latency.sh
-sh experiments/bench/snap-latency.sh</pre></div></div>
-</section>
-
-<section id="limits" class="red">
+<section id="limits">
 <h2>What it can't protect you from</h2>
 <ul>
 <li><b>Deleting the main repository.</b> Snapshots live inside its <code>.git</code>, so they go too.</li>
@@ -298,33 +160,39 @@ sh experiments/bench/snap-latency.sh</pre></div></div>
 </ul>
 </section>
 
-<section id="remove" class="white">
-<h2>Remove snapshots, or wt-guard itself</h2>
-<p><span>Deleting snapshots is permanent once git cleans up. Look at <code>wt-guard ls</code> first.</span></p>
-<div class="step"><div><h3>Clean up old snapshots</h3><p>Run it inside the repository, and look at the preview first. For each worktree, deleted ones included, it keeps:</p><ul><li>the last 20 snapshots, however old</li><li>everything from the last 24 hours</li><li>for 7 days, the last of each hour and any taken just before work was thrown away</li><li>for 30 days, the last of each day</li></ul><p>A saved ignored file goes when no remaining snapshot needs it.</p></div><div><pre>wt-guard gc --dry-run</pre><p style="margin:14px 0 8px">Then, if the list looks right:</p><pre>wt-guard gc</pre></div></div>
-<div class="step"><div><h3>Delete one snapshot</h3><p><code>wt-guard show ID</code> prints its full ref.</p></div><div><pre>git update-ref -d refs/agent-backup/NAME/TIME-ID</pre></div></div>
-<div class="step"><div><h3>Delete every snapshot in a repository</h3><p>Run it inside that repository. Vault copies stay until you run <code>wt-guard gc</code> 30 days after their last use.</p></div><div><pre>git for-each-ref --format='delete %(refname)' refs/agent-backup | git update-ref --stdin</pre></div></div>
-<div class="step"><div><h3>Uninstall</h3><p>If the timer is on, run <code>wt-guard timer off</code> first, and take the wt-guard entries out of <code>~/.claude/settings.json</code>. The folder <code>~/.local/state/wt-guard</code> then holds the only copies of saved ignored files, for every repository. Delete it when you no longer need them.</p></div><div><pre>cargo uninstall wt-guard</pre></div></div>
+<section id="remove">
+<h2>Clean up</h2>
+<p>Run this inside the repository. It shows which old snapshots would go. The same command without <code>--dry-run</code> removes them, and they can't be brought back once git cleans up.</p>
+<pre>wt-guard gc --dry-run</pre>
+<p>For each worktree, deleted ones included, it keeps:</p>
+<ul>
+<li>the last 20 snapshots, however old;</li>
+<li>everything from the last 24 hours;</li>
+<li>for 7 days, the last of each hour and any taken just before work was thrown away;</li>
+<li>for 30 days, the last of each day.</li>
+</ul>
+<p>A saved ignored file goes when no remaining snapshot needs it.</p>
+<details>
+<summary>Delete one snapshot</summary>
+<p><code>wt-guard show ID</code> prints its full ref.</p>
+<pre>git update-ref -d refs/agent-backup/NAME/TIME-ID</pre>
+</details>
+<details>
+<summary>Delete every snapshot in a repository</summary>
+<p>Look at <code>wt-guard ls</code> first, and run it inside that repository. Vault copies stay until you run <code>wt-guard gc</code> 30 days after their last use.</p>
+<pre>git for-each-ref --format='delete %(refname)' refs/agent-backup | git update-ref --stdin</pre>
+</details>
+<details>
+<summary>Uninstall</summary>
+<p>If the timer is on, run <code>wt-guard timer off</code> first, and take the wt-guard entries out of <code>~/.claude/settings.json</code>.</p>
+<pre>cargo uninstall wt-guard</pre>
+<p>The folder <code>~/.local/state/wt-guard</code> then holds the only copies of saved ignored files, for every repository. Delete it when you no longer need them.</p>
+</details>
 </section>
 
-<footer><p>The source is on <a href="https://github.com/itsraghul/agent-guard">GitHub</a>, under the MIT or Apache-2.0 licence. <a href="https://github.com/itsraghul/agent-guard/blob/main/docs/plan.md">plan.md</a> has the full algorithm and measurements, and <a href="https://github.com/itsraghul/agent-guard/blob/main/docs/analysis.md">analysis.md</a> the experiments behind the design.</p></footer>
-
-<script>
-{
-for (const pre of document.querySelectorAll('pre')) {
-  pre.tabIndex = 0;
-  if (pre.closest('[data-plain]')) continue;
-  const box = document.createElement('div'), button = document.createElement('button');
-  box.className = 'box'; button.type = 'button'; button.textContent = 'Copy';
-  if (pre.style.marginTop) { box.style.marginTop = pre.style.marginTop; pre.style.marginTop = 0; }
-  pre.replaceWith(box); box.append(pre, button);
-  button.addEventListener('click', async () => {
-    try { await navigator.clipboard.writeText(pre.textContent); button.textContent = 'Copied'; }
-    catch { getSelection().selectAllChildren(pre); button.textContent = 'Selected'; }
-    setTimeout(() => { button.textContent = 'Copy'; }, 1600);
-  });
-}
-}
-</script>
+<footer>MIT or Apache-2.0 licence. Related: <a href="https://github.com/itsraghul/agent-guard#using-agentscope-today">agentscope</a> stops what an agent session leaves running, and <a href="https://github.com/itsraghul/mcp-tether">mcp-tether</a> does that for MCP servers.</footer>
+</main>
+</div>
+<script src="page.js"></script>
 </body>
 </html>

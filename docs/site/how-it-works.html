@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>How wt-guard works</title>
+<meta name="description" content="Where wt-guard keeps its snapshots, how one is taken, what it looks like in git, and how the tool is tested.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;600&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="page">
+<nav aria-label="Docs">
+<a class="brand" href="./">wt-guard</a>
+<a href="#architecture">Architecture</a>
+<a href="#snapshot">Taking a snapshot</a>
+<a href="#git">In git</a>
+<a href="#code">Source files</a>
+<a href="#testing">Testing</a>
+<a href="#contribute">Add a test</a>
+<div class="pages"><a href="./">User guide</a><a href="https://github.com/itsraghul/agent-guard">GitHub</a></div>
+</nav>
+
+<main>
+<header>
+<h1>How wt-guard works</h1>
+<p class="lead">Git holds the snapshot and a private folder holds the secrets. Both are outside the worktree, so they are still there when it is deleted.</p>
+</header>
+
+<section id="architecture">
+<h2>Architecture</h2>
+<p>Deleting a worktree removes the first box only.</p>
+<div class="map" role="group" aria-label="wt-guard reads the worktree, builds the snapshot in its own folder and writes it to the shared git repository">
+<div><h3>Your worktree</h3>Read, never changed.<p><b>Working tree</b><br>Files as they are on disk</p><p><b>Index</b><br>What you have staged</p></div>
+<span>reads</span>
+<div><h3>wt-guard's folder</h3><code>~/.local/state/<wbr><span style="white-space:nowrap">wt-guard</span></code><p><b>Shadow index</b><br>A private copy of your index, where the snapshot is built</p><p><b>Vault</b><br>Copies of gitignored files, readable by you only</p></div>
+<span>writes</span>
+<div><h3>The repository</h3>One <code>.git</code> for all worktrees.<p><b>Objects</b><br>The files and two commits</p><p><b>refs/agent-backup/</b><br>One ref per snapshot, so git never cleans it up</p></div>
+</div>
+<p class="soft">Gitignored files stay out of git because refs can be pushed, and a secret must not travel with them. The cost: those copies exist on this machine only.</p>
+</section>
+
+<section id="snapshot">
+<h2>Taking a snapshot</h2>
+<ol>
+<li><b>Lock.</b> One snapshot of a worktree at a time. A second caller steps aside; a hook waits up to 4 seconds.</li>
+<li><b>Read.</b> Branch, index, changed files, new files and ignored files are read side by side.</li>
+<li><b>Build.</b> The shadow index becomes a git tree. Ignored files go to the vault, named by content hash, so the same content is stored once.</li>
+<li><b>Compare.</b> If nothing differs from the last snapshot, stop here.</li>
+<li><b>Commit.</b> Write two commits and one ref. Your branch, stash and index don't move.</li>
+</ol>
+</section>
+
+<section id="git">
+<h2>What it looks like in git</h2>
+<p>This is the layout <code>git stash</code> uses.</p>
+<figure>
+<svg viewBox="60 14 380 196" role="img" aria-label="The snapshot commit has your last commit as first parent and the index commit as second parent; a ref points at the snapshot" font-family="Schibsted Grotesk, system-ui, sans-serif" font-size="14" fill="currentColor">
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker></defs>
+<g stroke="currentColor" stroke-width="1.5" fill="none" marker-end="url(#arrow)"><path d="M280 142H134"/><path d="M291 131L223 74"/><path d="M192 74L132 129"/><path d="M302 52V122" stroke-dasharray="4 4"/></g>
+<circle cx="116" cy="142" r="15"/><circle cx="208" cy="60" r="15" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="302" cy="142" r="19" style="fill:var(--back)"/>
+<text x="116" y="180" text-anchor="middle">Your last commit</text><text x="190" y="34" text-anchor="middle">Index commit</text><text x="302" y="184" text-anchor="middle" font-weight="600">Snapshot</text><text x="302" y="202" text-anchor="middle" font-size="13">working tree</text>
+<text x="350" y="42" text-anchor="middle">refs/agent-backup/…</text></svg>
+</figure>
+<p>So you can recover without wt-guard. You get everything except the ignored files.</p>
+<pre>git for-each-ref refs/agent-backup
+git worktree add ../recovered COMMIT</pre>
+</section>
+
+<section id="code">
+<h2>Source files</h2>
+<table>
+<thead><tr><th scope="col">In <code>crates/wt-guard/src</code></th><th scope="col">Responsibility</th></tr></thead>
+<tbody>
+<tr><th scope="row"><code>main.rs</code></th><td>Command line and exit codes</td></tr>
+<tr><th scope="row"><code>hook.rs</code>, <code>danger.rs</code>, <code>reach.rs</code></th><td>The Claude Code hook; which shell commands can destroy work, and what they could reach</td></tr>
+<tr><th scope="row"><code>init.rs</code>, <code>json_edit.rs</code></th><td>Adding the hooks to a settings file without disturbing the rest of it</td></tr>
+<tr><th scope="row"><code>snapshot.rs</code>, <code>shadow.rs</code></th><td>Taking a snapshot; the private index it is built in</td></tr>
+<tr><th scope="row"><code>vault.rs</code></th><td>Gitignored files: selection, limits, storage and restore</td></tr>
+<tr><th scope="row"><code>store.rs</code>, <code>restore.rs</code></th><td>Reading snapshots back from refs; rebuilding a worktree</td></tr>
+<tr><th scope="row"><code>gc.rs</code>, <code>lock.rs</code></th><td>Which old snapshots go; keeping cleanup apart from running snapshots</td></tr>
+<tr><th scope="row"><code>timer.rs</code>, <code>registry.rs</code></th><td>The round every 10 minutes and the files that start it; which repositories are known</td></tr>
+<tr><th scope="row"><code>git.rs</code>, <code>repo.rs</code></th><td>The only place that starts git, with a clean environment; finding worktrees</td></tr>
+</tbody></table>
+<p><a href="https://github.com/itsraghul/agent-guard/blob/main/docs/plan.md">plan.md</a> has the full algorithm and measurements, and <a href="https://github.com/itsraghul/agent-guard/blob/main/docs/analysis.md">analysis.md</a> the experiments behind the design.</p>
+</section>
+
+<section id="testing">
+<h2>Testing</h2>
+<p>wt-guard has 181 tests. 121 of them run the real program and the installed git; no part of git is faked. Each one gets a temporary directory with its own home, settings and state folder, so your repositories and git config are never touched. <a href="https://github.com/itsraghul/agent-guard/actions/workflows/test.yml">GitHub runs them</a> on macOS and Linux for every change.</p>
+<table>
+<thead><tr><th scope="col">Group</th><th scope="col" class="num">Tests</th><th scope="col">What it covers</th></tr></thead>
+<tbody>
+<tr><th scope="row">unit</th><td class="num">60</td><td>Command matching, what a command could reach, limits, paths, file formats, what cleanup keeps</td></tr>
+<tr><th scope="row">snapshot</th><td class="num">31</td><td>Index untouched, conflicts, sparse checkouts, odd files, odd settings</td></tr>
+<tr><th scope="row">gc</th><td class="num">22</td><td>What stays, what goes, and cleanup at the same time as snapshots</td></tr>
+<tr><th scope="row">hook</th><td class="num">17</td><td>Recorded Claude Code input, bad input, time limit, which worktrees are covered</td></tr>
+<tr><th scope="row">vault</th><td class="num">16</td><td>Secrets stay out of git, damaged copies are refused, modes come back</td></tr>
+<tr><th scope="row">init</th><td class="num">13</td><td>Settings kept byte for byte, asking first, files it can't read, the command really works</td></tr>
+<tr><th scope="row">restore</th><td class="num">11</td><td>After <code>worktree remove</code>, <code>rm -rf</code>, branch deletion and <code>git gc</code></td></tr>
+<tr><th scope="row">timer</th><td class="num">11</td><td>Every known worktree covered, stuck repositories passed over, turning it on and off</td></tr>
+</tbody></table>
+<pre>git clone https://github.com/itsraghul/agent-guard
+cd agent-guard
+cargo test</pre>
+<p>That runs agentscope's tests too. To run one group, name its file:</p>
+<pre>cargo test -p wt-guard --test hook</pre>
+
+<h3>Do the tests catch mistakes?</h3>
+<p>147 safeguards were taken out of the code, one at a time. For 142 of them a test failed, as it should. The other five are precautions no test could trigger on the test machine; <code>docs/plan.md</code> lists them.</p>
+<h3>Did it work with a real agent?</h3>
+<p>Yes, on macOS. Claude Code 2.1.334 ran with the hooks that <code>wt-guard init</code> added, with a small script standing in for the model. It removed a worktree. The hook had snapshotted it first, and restore brought it back with its <code>.env</code>.</p>
+</section>
+
+<section id="contribute">
+<h2>Add a test</h2>
+<p>Put it in a file under <code>crates/wt-guard/tests</code>. The <code>Sandbox</code> helper makes the repository and runs the program.</p>
+<pre>#[test]
+fn an_untracked_file_comes_back() {
+    let sb = Sandbox::new();
+    let repo = sb.repo("demo");
+    write(repo.join("a.txt"), "one\n");
+    sb.commit_all(&amp;repo, "base");
+    write(repo.join("new.txt"), "unsaved work\n");
+
+    let commit = sb.snap(&amp;repo);
+
+    assert_eq!(sb.blob(&amp;repo, &amp;commit, "new.txt"), "unsaved work");
+}</pre>
+<h3>Measure the speed</h3>
+<p>Each script builds a 50,000-file repository in a temporary directory. They also need python3 and perl.</p>
+<pre>sh experiments/bench/hook-latency.sh
+sh experiments/bench/snap-latency.sh</pre>
+</section>
+
+<footer>MIT or Apache-2.0 licence. The source is on <a href="https://github.com/itsraghul/agent-guard">GitHub</a>.</footer>
+</main>
+</div>
+<script src="page.js"></script>
+</body>
+</html>

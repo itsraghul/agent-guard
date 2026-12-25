@@ -208,7 +208,7 @@ It never picks a process by name, and checks before every signal that the pid st
 
 | Path | What it is |
 |---|---|
-| [docs/site/index.html](docs/site/index.html) | User docs as one web page: install, hooks, commands, architecture, testing. Open it in a browser |
+| [docs/site](docs/site) | The docs page: a user guide (`index.html`) and how it works (`how-it-works.html`). Open them in a browser |
 | [docs/spec/research-2026-12.md](docs/spec/research-2026-12.md) | The research and build spec the project started from, unedited |
 | [docs/analysis.md](docs/analysis.md) | What testing confirmed, what had to change in the spec, and the open decisions |
 | [docs/plan.md](docs/plan.md) | The snapshot algorithm as built, work packages, status and measurements |
