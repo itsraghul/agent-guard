@@ -2,7 +2,7 @@
 
 Written 2026-12-24. It follows [analysis.md](analysis.md) and replaces the algorithm and milestones in [the spec](spec/research-2026-12.md) where they differ. wt-guard is planned in detail. agentscope is outlined, and gets its detailed plan once wt-guard's MVP has shipped and decisions D1 and D5 are made.
 
-Sections 2.1, 2.2 and 2.5 describe the code as built on 2026-12-24. Section 3.1 says which work packages are done and where the code departs from the first version of this plan.
+Sections 2.1, 2.2, 2.4 and 2.6 describe the code as built on 2026-12-24. Section 3.1 says which work packages are done and where the code departs from the first version of this plan.
 
 The effort figures are my estimates, not measurements.
 
@@ -25,7 +25,7 @@ The spec estimated 16 to 20 hours for the MVP. The extra is the test harness and
 - wt-guard writes to a repository in two places only: new objects, and refs under `refs/agent-backup/`. Shadow indexes, locks and temp files live under `${XDG_STATE_HOME:-~/.local/state}/wt-guard/repos/<repo-id>/`, where `<repo-id>` is a hash of the real path of the common git directory.
 - Refs and the trailers of the snapshot commits are the only record of snapshots. There is no separate journal that could be lost or fall out of step.
 - Every git invocation goes through one function (`git.rs`). It removes the variables that bind git to another repository, index or config (the list `git rev-parse --local-env-vars` prints), sets `GIT_OPTIONAL_LOCKS=0` and wt-guard's own author and committer identity, and forces five settings: `core.hooksPath=/dev/null` so the user's hooks do not run for wt-guard's plumbing, `core.splitIndex=false`, `core.fsmonitor=false`, `core.safecrlf=false` and `commit.gpgSign=false`. `git commit-tree` also gets `--no-gpg-sign`. Single git calls have no timeout; a hook has one time budget for all its work.
-- wt-guard never deletes user data and never writes to the real index or the working tree, except in `restore`, and there only into a directory that is new or empty.
+- wt-guard never deletes user data, except old snapshots and their vault files in `wt-guard gc`, which only runs when asked (section 2.4). It never writes to the real index or the working tree, except in `restore`, and there only into a directory that is new or empty.
 - Anything a snapshot leaves out is named in its output and in the snapshot's message. Nothing is dropped without a word.
 - A hook never fails the agent. Any internal error exits 0 and is written to a log file. It also prints nothing, because what a `SessionStart` hook prints is added to the model's context. (The optional deny is not built.)
 
@@ -67,7 +67,19 @@ Verified in experiment E2a.
 
 `restore --files … --into <dirty worktree>` and `export --bundle` stay in v0.2.
 
-### 2.4 Triggers
+### 2.4 Cleanup
+
+`wt-guard gc` works on the repository it runs in, and `--dry-run` prints the same decisions without acting on them.
+
+1. **Lock.** Take the vault lock alone, waiting up to 10 s. A snapshot holds the same lock shared from the first ignored file it stores until its ref exists, because until then nothing names those files. Restore holds it shared too. A snapshot that cannot get it within 5 s is taken without the ignored files and says so; the next one saves them.
+2. **Judge** each worktree's snapshots, deleted worktrees included. Kept: the last 20 whatever their age; everything for 24 hours; the last of each UTC hour for 7 days; the last of each UTC day for 30 days. Also kept for 7 days is a snapshot from just before a loss: one the hook took ahead of a destructive command, or one whose successor on the same commit has fewer changed files or fewer ignored files. Decision D6 did not have that last rule. Without it, the snapshot an hour keeps after a `git reset --hard` is the empty one that follows.
+3. **Remove the refs** in one `git update-ref --no-deref --stdin` transaction, each only if it still points at the commit that was judged. A ref without the shape and trailers of a snapshot is never touched.
+4. **Sweep the vault.** Read the refs again. A manifest goes when no snapshot names it and it belonged to a snapshot removed in step 3, or has not been used for 30 days. The 30 days are for manifests that lost their refs some other way, such as a repository deleted and cloned again at the same path: they may be the last copies. Then every stored file that no remaining manifest names goes.
+5. **When in doubt, keep.** If a remaining manifest cannot be read, or there is a ref under `refs/agent-backup/` that is not a snapshot, no vault file is removed, and the output says so.
+
+git frees the objects itself, when it next prunes. Not covered: the state directory of a repository that no longer exists (it is named by a hash, so this needs the registry in WP7), and the shadow index of a deleted worktree.
+
+### 2.5 Triggers
 
 | Trigger | Mode | Notes |
 |---|---|---|
@@ -79,7 +91,7 @@ Verified in experiment E2a.
 
 A repository is registered the first time a hook fires in it or `wt-guard snap` runs in it. `wt-guard repos` lists and removes entries.
 
-### 2.5 Module layout
+### 2.6 Module layout
 
 ```
 crates/wt-guard/src/
@@ -91,7 +103,9 @@ crates/wt-guard/src/
   danger.rs     which shell commands can destroy work, and the paths they name
   vault.rs      ignored files: what to save, limits, content store, manifest, restore
   snapshot.rs   the algorithm in 2.2
-  store.rs      reading snapshots back from refs and trailers
+  store.rs      reading snapshots back from refs and trailers, and removing them
+  gc.rs         which snapshots to remove, and the order it happens in
+  lock.rs       the lock between cleanup and whatever uses the vault
   restore.rs    the flow in 2.3
   error.rs      one error type that carries a message for the user
   util.rs       UTC timestamps, fingerprints, JSON string escaping
@@ -101,6 +115,7 @@ crates/wt-guard/tests/
   restore.rs    11 tests
   vault.rs      16 tests
   hook.rs       13 tests, with recorded Claude Code input in fixtures/claude
+  gc.rs         16 tests, some with a git that pauses or interferes at a chosen step
 crates/session/src/
   lib.rs        state paths; later session ids and hook payload types shared with agentscope
 
@@ -131,13 +146,14 @@ Each package is done when its tests pass on macOS and Linux. The experiment scri
 
 | WP | State |
 |---|---|
-| WP0 test harness | Done. 97 tests under `cargo test`: 26 unit, 71 against real repositories. GitHub Actions runs them on macOS and Linux for every push and pull request, and checks that Rust 1.89 still builds the code |
+| WP0 test harness | Done. 122 tests under `cargo test`: 35 unit, 87 against real repositories. GitHub Actions runs them on macOS and Linux for every push and pull request, and checks that Rust 1.89 still builds the code |
 | WP1 git runner, worktree model | Done |
 | WP2 shadow index, snapshot | Done |
 | WP3 list, show, dedupe | Done. No journal: refs and trailers are the record |
-| WP4 vault | Done: `vault.rs`, `snap --no-vault`, an IGNORED column in `ls`, saved and left-out files in `show`. Not built: removing vault content (it only grows until retention exists), a config file for the limits and the heavy-directory list, and the spec's warning when `remote.*.mirror` is set |
+| WP4 vault | Done: `vault.rs`, `snap --no-vault`, an IGNORED column in `ls`, saved and left-out files in `show`. Vault content is removed by `gc`. Not built: a config file for the limits and the heavy-directory list, and the spec's warning when `remote.*.mirror` is set |
 | WP5 restore | Done, vault files included. `--branch` always creates a new branch; it does not yet check out the original one |
 | WP6 Claude Code hook | Done: `wt-guard hook claude`. Not built: the optional deny. `SubagentStop` is tested with made-up input only; the other events with recorded input |
+| Cleanup (v0.2, item 1) | Done: `wt-guard gc`, section 2.4. Not built: running it by itself, which waits for the timer in WP7, and settings for the schedule |
 | WP7, WP8 | Not started: no timer, no `init`, no packaging |
 
 To check that the tests guard what they claim to, I took 22 safeguards out of the code one at a time and ran the matching test. 19 have a test that fails without them; two of those tests had to be written or tightened first. Three have none:
@@ -149,6 +165,10 @@ To check that the tests guard what they claim to, I took 22 safeguards out of th
 The vault got the same check: 16 safeguards removed one at a time, 15 with a test that fails without them. Three of those tests had to be written first (a file already in place on restore, and an edit that keeps a file's size and modification time). The one without is the two-second rest before a hash is remembered. It matters on filesystems with one-second timestamps; on APFS the change time, which has nanoseconds and cannot be set back, already catches the edit.
 
 The hook: 12 safeguards removed, all 12 with a failing test. It was also run by a real Claude Code 2.1.334 session, with a local stand-in for the model that asked for `git worktree remove --force`: the worktree was snapshotted before it was removed and restored afterwards with its `.env`. In one of three such runs the background `Stop` hook left no log line; the likely cause is that Claude Code was exiting. Building it exposed a vault bug: temporary names were unique per process, and a hook snapshots several worktrees in one process, so one worktree's ignored files could be lost or saved for another. That is fixed and has a test.
+
+Cleanup: 24 safeguards removed, all 24 with a failing test. In the first round two had none, and both only matter during a race: the lock a snapshot holds until its ref exists, and the check that a ref still points where it did when it was judged. Each now has a test with a git that pauses or interferes at that exact step. A test that runs snapshots and cleanups side by side did not catch the first one.
+
+Cleanup of a repository with 2,001 snapshots, all loose refs, removed 1,827 in 2.8 s at load 10; with nothing to remove it took 0.08 s. One run, by hand.
 
 Hook latency on the 50,000-file repository at load 13 (`experiments/bench/hook-latency.sh`), medians: a harmless command 4 ms, nothing changed 200 ms, a destructive command after an edit 226 ms, two edited worktrees 261 ms.
 
@@ -180,7 +200,7 @@ MVP is done when, in addition:
 
 In priority order:
 
-1. Retention and `wt-guard gc`, with the thinning schedule from decision D6. It never deletes the newest snapshot of a worktree.
+1. ~~Retention and `wt-guard gc`~~ Done, section 2.4.
 2. Bundle capture for nested repositories and submodules (analysis W4, W5).
 3. PATH shim for `git`, and `wt-guard rm` with quarantine and `undo`.
 4. Hooks for Codex, Cursor and Gemini, after rechecking their formats.
@@ -213,7 +233,7 @@ A1 to A4 make a shippable MCP wrapper, which is the piece the spec keeps if the 
 
 | Item | How | Blocks |
 |---|---|---|
-| Real Claude Code hook payloads | A scratch session with a hook that writes stdin to a file, for each event in 2.4; keep the files as fixtures | WP6 |
+| Real Claude Code hook payloads | A scratch session with a hook that writes stdin to a file, for each event in 2.5; keep the files as fixtures | WP6 |
 | Do settings hooks fire in Desktop and background sessions? | The same hook, run from each surface | The claim that hook triggers cover Desktop |
 | Can a hook entry filter on the command? | Hooks reference | WP6 design |
 | Commit signing and inherited `GIT_*` variables | Done: two tests | — |
@@ -226,4 +246,4 @@ A1 to A4 make a shippable MCP wrapper, which is the piece the spec keeps if the 
 
 - **Vendor pace.** Claude Code changes worktree and hook behaviour often. Recheck its changelog before each release and drop anything a vendor has fully taken over. Gitignored files and deleters from other vendors are the parts least likely to be absorbed.
 - **Trust.** One report of wt-guard changing an index or working tree would cost more than any feature gains. The property tests in WP2 run on every change.
-- **Ref growth.** Until retention ships in v0.2, a busy repository accumulates refs. The week of own use in step 3 is where to measure it.
+- **Ref growth.** `wt-guard gc` thins the refs, but only when someone runs it. The week of own use in step 3 is where to measure how fast they grow and whether the schedule is right.

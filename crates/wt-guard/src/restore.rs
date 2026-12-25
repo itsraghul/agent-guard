@@ -8,11 +8,13 @@
 
 use crate::error::{Context, Result, bail};
 use crate::git::Git;
+use crate::lock::{self, Hold};
 use crate::repo::Worktree;
 use crate::store::Record;
 use crate::vault::Vault;
 use std::ffi::OsString;
 use std::path::{Component, Path, PathBuf};
+use std::time::Duration;
 
 pub struct Options {
     pub to: PathBuf,
@@ -65,6 +67,18 @@ pub fn restore(repo: &Worktree, rec: &Record, opts: &Options) -> Result<Vec<Stri
         lines.extend(notes);
         return Ok(lines);
     }
+
+    // A cleanup must not remove the ignored files while they are being copied. Asked for before
+    // anything is created, so there is nothing to undo when the answer is no.
+    let _vault_lock = match (rec.trailer("Vault"), repo.state_dir()) {
+        (Some(_), Ok(state)) => {
+            let Some(lock) = lock::vault(&state, Hold::Shared, Duration::from_secs(10))? else {
+                return bail("a cleanup is running in this repository; try again when it is done");
+            };
+            Some(lock)
+        }
+        _ => None,
+    };
 
     let mut add: Vec<OsString> = ["worktree", "add", "--detach", "--no-checkout"]
         .map(OsString::from)

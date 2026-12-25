@@ -617,7 +617,13 @@ impl Vault {
         let manifest = Manifest { items, left: out };
         let id = manifest.id();
         let file = self.dir.join("manifests").join(&id);
-        if !file.is_file() {
+        if file.is_file() {
+            // Cleanup goes by when a manifest was last used, not when it was first written.
+            let _ = fs::OpenOptions::new()
+                .append(true)
+                .open(&file)
+                .and_then(|f| f.set_modified(SystemTime::now()));
+        } else {
             write_atomic(&file, &manifest.encode())?;
         }
 
@@ -653,6 +659,84 @@ impl Vault {
                 let _ = fs::remove_file(entry.path());
             }
         }
+    }
+
+    /// Removes manifests no snapshot needs, then stored files no remaining manifest needs.
+    /// The caller holds the vault lock alone, unless this is a dry run.
+    ///
+    /// `named` are the manifests that snapshots name; `released` are those of snapshots that
+    /// were removed just now. A manifest in neither lost its snapshots some other way: they
+    /// were deleted by hand, or the whole repository was and another took its place. These may
+    /// then be the last copies of someone's files, so it stays for thirty days after its last
+    /// use.
+    pub fn sweep(
+        &self,
+        named: &BTreeSet<String>,
+        released: &BTreeSet<String>,
+        dry_run: bool,
+    ) -> Result<Swept> {
+        let mut swept = Swept::default();
+        let mut needed: BTreeSet<String> = BTreeSet::new();
+        let mut unreadable = 0;
+        let mut spare = Vec::new();
+        for (id, path) in files_in(&self.dir.join("manifests"))? {
+            if !is_id(&id) {
+                continue; // not a name this code gives a manifest
+            }
+            if !named.contains(&id) {
+                if released.contains(&id) || unused_for(&path, ORPHAN_DAYS) {
+                    spare.push(path);
+                    continue;
+                }
+                swept.orphans += 1;
+            }
+            match self.load(&id) {
+                Ok(Some(manifest)) => {
+                    needed.extend(manifest.items.into_iter().filter_map(|item| match item {
+                        Item::File { id, .. } => Some(id),
+                        Item::Link { .. } => None,
+                    }))
+                }
+                _ => unreadable += 1,
+            }
+        }
+        if unreadable > 0 {
+            swept.problems.push(format!(
+                "{unreadable} list(s) of saved ignored files cannot be read, so it is not known which files are still needed; none were removed"
+            ));
+            return Ok(swept);
+        }
+
+        let mut stored = Vec::new();
+        for (head, dir) in dirs_in(&self.dir.join("objects"))? {
+            for (tail, path) in files_in(&dir)? {
+                let id = format!("{head}{tail}");
+                if head.len() == 2 && is_id(&id) && !needed.contains(&id) {
+                    stored.push(path);
+                }
+            }
+        }
+        if !dry_run {
+            self.sweep_tmp();
+            // Manifests first. If this stops halfway, a file is left that no manifest names,
+            // and the next cleanup removes it.
+            for path in &spare {
+                fs::remove_file(path).context(format!("cannot remove {}", path.display()))?;
+            }
+        }
+        for path in stored {
+            let size = path.symlink_metadata().map(|m| m.len()).unwrap_or(0);
+            if !dry_run {
+                fs::remove_file(&path).context(format!("cannot remove {}", path.display()))?;
+                // Only succeeds once the directory is empty.
+                if let Some(parent) = path.parent() {
+                    let _ = fs::remove_dir(parent);
+                }
+            }
+            swept.files += 1;
+            swept.bytes += size;
+        }
+        Ok(swept)
     }
 
     /// Copies the saved files into a restored worktree. A file that is already there is
@@ -718,6 +802,57 @@ impl Vault {
         }
         Ok(done)
     }
+}
+
+/// How long a manifest that no snapshot names is kept after its last use.
+pub const ORPHAN_DAYS: u64 = 30;
+
+/// What a cleanup removed from the vault, or would remove.
+#[derive(Debug, Default)]
+pub struct Swept {
+    pub files: usize,
+    pub bytes: u64,
+    /// Manifests that no snapshot names and that are not old enough to go.
+    pub orphans: usize,
+    pub problems: Vec<String>,
+}
+
+fn unused_for(file: &Path, days: u64) -> bool {
+    // A time in the future, or none, counts as recent.
+    file.metadata()
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.elapsed().ok())
+        .is_some_and(|age| age > Duration::from_secs(days * 86_400))
+}
+
+/// Names and paths of the regular files directly in `dir`, sorted. None if it does not exist.
+fn files_in(dir: &Path) -> Result<Vec<(String, PathBuf)>> {
+    entries_in(dir, |kind| kind.is_file())
+}
+
+fn dirs_in(dir: &Path) -> Result<Vec<(String, PathBuf)>> {
+    entries_in(dir, |kind| kind.is_dir())
+}
+
+/// Symlinks are never followed: wt-guard does not make any in the vault.
+fn entries_in(dir: &Path, want: fn(&fs::FileType) -> bool) -> Result<Vec<(String, PathBuf)>> {
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(e).context(format!("cannot read {}", dir.display())),
+    };
+    let mut found = Vec::new();
+    for entry in entries {
+        let entry = entry?;
+        if want(&entry.file_type()?)
+            && let Ok(name) = entry.file_name().into_string()
+        {
+            found.push((name, entry.path()));
+        }
+    }
+    found.sort();
+    Ok(found)
 }
 
 #[derive(Debug, Default)]

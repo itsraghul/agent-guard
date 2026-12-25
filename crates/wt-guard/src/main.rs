@@ -9,7 +9,7 @@ use wt_guard::repo::Worktree;
 use wt_guard::snapshot::{self, Outcome};
 use wt_guard::store::{self, Record};
 use wt_guard::vault::{self, Vault};
-use wt_guard::{hook, restore, util};
+use wt_guard::{gc, hook, restore, util};
 
 const USAGE: &str = "\
 wt-guard: worktree insurance
@@ -24,6 +24,10 @@ usage:
       Show what a snapshot holds and what it left out.
   wt-guard restore ID --to DIR [--branch NAME] [--dry-run]
       Recreate the worktree in DIR, which must be new or empty.
+  wt-guard gc [--dry-run]
+      Remove old snapshots of this repository, and saved ignored files that no snapshot
+      needs any more. Kept: everything for a day, then the last of each hour for a week and
+      of each day for 30 days, and always the last 20 of every worktree.
   wt-guard hook claude
       For Claude Code's hook settings. Reads the hook input on standard input and
       snapshots when the event calls for it. Always exits 0 and prints nothing.
@@ -72,6 +76,7 @@ fn run(mut argv: Vec<OsString>) -> std::result::Result<(), Failure> {
         Some("ls") => cmd_ls(args),
         Some("show") => cmd_show(args),
         Some("restore") => cmd_restore(args),
+        Some("gc") => cmd_gc(args),
         Some("hook") => {
             cmd_hook(args);
             Ok(())
@@ -438,6 +443,57 @@ fn cmd_restore(mut args: Args) -> std::result::Result<(), Failure> {
     };
     for line in restore::restore(&wt, &record, &opts)? {
         println!("{line}");
+    }
+    Ok(())
+}
+
+fn cmd_gc(mut args: Args) -> std::result::Result<(), Failure> {
+    let dry_run = args.flag("--dry-run");
+    args.finish()?;
+    let wt = here()?;
+    let now = util::now_secs();
+    let report = gc::gc(&wt, now, dry_run)?;
+
+    let root = wt.repo_root();
+    let (remove, keep) = if dry_run {
+        ("would remove", "would keep")
+    } else {
+        ("removed", "kept")
+    };
+    for r in &report.removed {
+        let of = r
+            .worktree()
+            .map(|p| util::display_path(&p, root))
+            .unwrap_or_else(|| r.slug.clone());
+        println!("  {}  {}  {of}", r.id(), util::ago(now, r.time));
+    }
+    println!(
+        "{remove} {} snapshot(s), {keep} {}",
+        report.removed.len(),
+        report.kept
+    );
+    let vault = &report.vault;
+    if vault.files > 0 {
+        println!(
+            "{remove} {} saved ignored file(s) that no snapshot needs ({})",
+            vault.files,
+            vault::human(vault.bytes)
+        );
+    }
+    if vault.orphans > 0 {
+        println!(
+            "note: {} set(s) of saved ignored files belong to no snapshot; each is removed {} days after its last use",
+            vault.orphans,
+            vault::ORPHAN_DAYS
+        );
+    }
+    for problem in &report.problems {
+        println!("note: {problem}");
+    }
+    if dry_run {
+        println!("nothing was changed; `wt-guard gc` does it");
+    } else if !report.removed.is_empty() {
+        println!("git frees their space the next time it cleans up (`git gc`)");
     }
     Ok(())
 }

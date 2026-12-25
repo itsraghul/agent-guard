@@ -22,6 +22,7 @@ use crate::danger;
 use crate::error::{Context, Error, Result};
 use crate::repo::Worktree;
 use crate::snapshot::{self, Outcome};
+use crate::store;
 use crate::util;
 use crate::vault;
 use std::collections::HashSet;
@@ -176,7 +177,7 @@ fn carry_out(event: &Event, job: &Job) -> Result<Vec<String>> {
         },
         Job::Before { rule, command } => (
             targets(&cwd, *rule, command),
-            "claude:pre-bash".to_string(),
+            store::BEFORE_COMMAND.to_string(),
             Some(format!("taken before a command matching: {}", rule.label)),
         ),
     };

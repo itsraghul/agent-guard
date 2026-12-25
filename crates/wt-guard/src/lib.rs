@@ -8,13 +8,15 @@
 //! - the real index and the working tree are read, never written, except by `restore` into
 //!   a directory that is new or empty;
 //! - inside a repository wt-guard writes objects and refs under `refs/agent-backup/`, and
-//!   nothing else. Its own files live in the state directory, and so do copies of ignored
+//!   nothing else. Only [`gc`] deletes snapshots or vault files. Its own files live in the state directory, and so do copies of ignored
 //!   files (the vault), which must not end up where a push could send them.
 
 pub mod danger;
 pub mod error;
+pub mod gc;
 pub mod git;
 pub mod hook;
+pub mod lock;
 pub mod repo;
 pub mod restore;
 pub mod shadow;

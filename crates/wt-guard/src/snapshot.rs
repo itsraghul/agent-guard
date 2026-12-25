@@ -6,6 +6,7 @@
 
 use crate::error::{Error, Result};
 use crate::git::Git;
+use crate::lock::{self, Hold};
 use crate::repo::Worktree;
 use crate::shadow::{self, Shadow, with_suffix};
 use crate::store;
@@ -17,10 +18,15 @@ use std::fs::{self, File, OpenOptions, TryLockError};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::thread;
+use std::time::Duration;
 
 /// Untracked files larger than this are left out and reported. Hashing a multi-gigabyte
 /// file inside a hook would stall the agent, and the object database is no place for it.
 pub const DEFAULT_MAX_FILE_BYTES: u64 = 50 * 1024 * 1024;
+
+/// How long to wait for a cleanup to finish before going on without the ignored files. Less
+/// than the ten seconds a hook has, so what git can hold is saved in any case.
+const VAULT_PATIENCE: Duration = Duration::from_secs(5);
 
 pub struct Options {
     /// What asked for the snapshot (`manual`, `timer`, `claude:stop`). Recorded, not interpreted.
@@ -189,8 +195,21 @@ pub fn snapshot(wt: &Worktree, opts: &Options) -> Result<Outcome> {
     skipped.dedup();
 
     // The vault never stops a snapshot: what git holds is saved either way, and the message
-    // says that the ignored files are not.
+    // says that the ignored files are not. The lock is held until the ref below exists: until
+    // then nothing names the stored files, and a cleanup would remove them.
+    let vault_lock = match &opts.vault {
+        Some(_) => lock::vault(&state, Hold::Shared, VAULT_PATIENCE),
+        None => Ok(None),
+    };
     let saved = match (&opts.vault, ignored) {
+        (Some(_), Some(_)) if !matches!(vault_lock, Ok(Some(_))) => {
+            let why = match &vault_lock {
+                Err(e) => e.to_string(),
+                Ok(_) => "a cleanup was running".to_string(),
+            };
+            notes.push(format!("ignored files were not saved: {why}"));
+            None
+        }
         (Some(limits), Some(out)) if out.ok => {
             match Vault::at(&state).save(&git, &wt.top, &wt.slug, &out.stdout, limits) {
                 Ok(saved) => saved,
@@ -320,6 +339,7 @@ pub fn snapshot(wt: &Worktree, opts: &Options) -> Result<Outcome> {
     );
     git.run(["update-ref", &refname, &commit_id, ""])?;
 
+    drop(vault_lock);
     drop(lock);
     Ok(Outcome::Created(Created {
         id: format!("s_{short}"),

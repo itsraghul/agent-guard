@@ -4,7 +4,7 @@
 
 Working name for a repository that holds two small tools for people who run coding agents in git worktrees.
 
-- **wt-guard**: worktree insurance. It snapshots an agent worktree to refs that survive deletion of the worktree, and restores one in a single command. It never deletes or kills anything.
+- **wt-guard**: worktree insurance. It snapshots an agent worktree to refs that survive deletion of the worktree, and restores one in a single command. It deletes nothing except its own old snapshots, and those only when you run `wt-guard gc`.
 - **agentscope** (name will change): session containment. It tags what an agent session starts, records it in a ledger, and tears it down when the session ends or dies.
 
 ## Status
@@ -13,11 +13,11 @@ Not released, and not ready to rely on yet.
 
 | | |
 |---|---|
-| wt-guard `snap`, `ls`, `show`, `restore` | Work, with 97 tests, 71 of them against real repositories. They run on macOS and Linux for every push |
+| wt-guard `snap`, `ls`, `show`, `restore` | Work, with 122 tests, 87 of them against real repositories. They run on macOS and Linux for every push |
 | Saving gitignored files such as `.env` | Works. Copies are kept outside git, on this machine only |
 | Automatic snapshots from Claude Code | Works through `wt-guard hook claude`; tried with a real session on macOS only. You add the settings yourself, see below |
 | Timer, and `init` to install the settings | Not built |
-| Retention | Not built. Snapshots accumulate until you delete their refs, and saved copies of ignored files are never removed |
+| Cleanup of old snapshots | Works through `wt-guard gc`. You run it yourself, once per repository; nothing runs it for you yet |
 | agentscope | A stub that prints "not implemented yet" |
 
 [docs/plan.md](docs/plan.md) section 3.1 has the detail.
@@ -77,6 +77,28 @@ ignored, not saved:
 - **Where it goes:** `~/.local/state/wt-guard/repos/<repo>/vault/`, readable by you only. Never into git: snapshot refs can be pushed, and a secret must not travel with them. The cost is that these copies exist on this machine only. A snapshot restored elsewhere, or after the vault is deleted, comes back without them and says so.
 - **On restore:** each copy is checked against its recorded hash first, and a file that is already in place is never overwritten.
 - `wt-guard snap --no-vault` skips all of this.
+
+### Cleaning up old snapshots
+
+```
+$ wt-guard gc --dry-run
+  s_2c9e01b  9 d ago  /work/fix-cart
+  s_71f0a4d  40 d ago  .
+would remove 2 snapshot(s), would keep 31
+would remove 1 saved ignored file(s) that no snapshot needs (24 bytes)
+nothing was changed; `wt-guard gc` does it
+```
+
+`wt-guard gc` cleans up the repository you are in. For each worktree, deleted ones included, it keeps:
+
+- the last 20 snapshots, however old;
+- everything from the last 24 hours;
+- for 7 days, the last snapshot of each hour, and any snapshot taken just before work was thrown away: ahead of a destructive command, or when the next snapshot on the same commit has fewer changed or ignored files;
+- for 30 days, the last snapshot of each day.
+
+A saved ignored file goes when no remaining snapshot needs it. So an old `.env` stays as long as one of the last 20 snapshots of its worktree holds it. If you deleted snapshots by hand, or replaced the repository, their saved files stay for 30 days after their last use, because they may be the last copies. If wt-guard cannot tell whether a file is needed, it keeps it and says so.
+
+Removing a snapshot cannot be undone once git has cleaned up, so look at `--dry-run` first. Files of a repository you have deleted altogether are not found by `gc`; they stay under `~/.local/state/wt-guard/repos/`.
 
 ### Automatic snapshots with Claude Code
 

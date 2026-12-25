@@ -9,6 +9,9 @@ use std::path::PathBuf;
 
 pub const REF_PREFIX: &str = "refs/agent-backup";
 
+/// The `Trigger` of a snapshot the hook took ahead of a command that can destroy work.
+pub const BEFORE_COMMAND: &str = "claude:pre-bash";
+
 #[derive(Clone, Debug)]
 pub struct Record {
     pub refname: String,
@@ -109,6 +112,20 @@ pub fn list(git: &Git, slug: Option<&str>, limit: Option<usize>) -> Result<Vec<R
 /// The most recent snapshot of one worktree.
 pub fn last_for_slug(git: &Git, slug: &str) -> Result<Option<Record>> {
     Ok(list(git, Some(slug), Some(1))?.into_iter().next())
+}
+
+/// Removes snapshots, all of them or, if any has changed since it was read, none.
+pub fn delete(git: &Git, records: &[Record]) -> Result<()> {
+    if records.is_empty() {
+        return Ok(());
+    }
+    let mut input = Vec::new();
+    for r in records {
+        input.extend_from_slice(format!("delete {}\0{}\0", r.refname, r.commit).as_bytes());
+    }
+    // `--no-deref`: a symbolic ref someone put here must not take the ref it points at with it.
+    git.run_stdin(["update-ref", "--no-deref", "-z", "--stdin"], &input)?;
+    Ok(())
 }
 
 /// Resolves what a person typed (`s_8f2c1a0`, or a longer or shorter commit prefix).
