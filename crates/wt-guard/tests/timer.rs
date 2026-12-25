@@ -227,11 +227,10 @@ fn git_that(sb: &Sandbox, script: &str) -> String {
     let real = run(Command::new("sh").args(["-c", "command -v git"])).stdout;
     let bin = sb.root.join("bin");
     let real = real.trim();
-    write(
+    write_program(
         bin.join("git"),
-        &format!("#!/bin/sh\n{script}\nexec '{real}' \"$@\"\n"),
+        format!("#!/bin/sh\n{script}\nexec '{real}' \"$@\"\n").as_bytes(),
     );
-    chmod(bin.join("git"), 0o755);
     format!("{}:{}", bin.display(), std::env::var("PATH").unwrap())
 }
 
@@ -366,8 +365,7 @@ esac
         sb.root.display()
     );
     for name in ["launchctl", "systemctl"] {
-        write(bin.join(name), &script);
-        chmod(bin.join(name), 0o755);
+        write_program(bin.join(name), script.as_bytes());
     }
     format!("{}:{}", bin.display(), std::env::var("PATH").unwrap())
 }

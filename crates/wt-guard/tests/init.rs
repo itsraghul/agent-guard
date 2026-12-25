@@ -331,8 +331,7 @@ fn the_command_it_writes_takes_a_snapshot() {
     let sb = Sandbox::new();
     let file = settings(&sb, "{}");
     let program = sb.root.join("it's my tools/wt-guard");
-    fs::create_dir(program.parent().unwrap()).unwrap();
-    fs::copy(env!("CARGO_BIN_EXE_wt-guard"), &program).unwrap();
+    write_program(&program, &fs::read(env!("CARGO_BIN_EXE_wt-guard")).unwrap());
     let home = sb.root.join("home");
     let ok = Command::new(&program)
         .args(["init", "--yes"])

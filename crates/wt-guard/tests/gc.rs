@@ -438,14 +438,14 @@ fn cleanup_waits_for_a_snapshot_that_is_running() {
 fn git_that(sb: &Sandbox, subcommand: &str, script: &str) -> String {
     let real = run(std::process::Command::new("sh").args(["-c", "command -v git"])).stdout;
     let bin = sb.root.join("bin");
-    write(
+    write_program(
         bin.join("git"),
-        &format!(
+        format!(
             "#!/bin/sh\nGIT='{}'\ncase \" $* \" in *\" {subcommand} \"*) {script};; esac\nexec \"$GIT\" \"$@\"\n",
             real.trim()
-        ),
+        )
+        .as_bytes(),
     );
-    chmod(bin.join("git"), 0o755);
     format!("{}:{}", bin.display(), std::env::var("PATH").unwrap())
 }
 

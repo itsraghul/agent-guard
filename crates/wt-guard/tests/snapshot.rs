@@ -496,11 +496,10 @@ fn the_users_hooks_do_not_run() {
         "post-checkout",
     ] {
         let path = r.join(".git/hooks").join(hook);
-        write(
+        write_program(
             &path,
-            &format!("#!/bin/sh\necho {hook} >>'{}'\n", log.display()),
+            format!("#!/bin/sh\necho {hook} >>'{}'\n", log.display()).as_bytes(),
         );
-        chmod(&path, 0o755);
     }
     sb.snap(&r);
     assert!(!log.exists(), "hooks ran: {}", read(&log));
