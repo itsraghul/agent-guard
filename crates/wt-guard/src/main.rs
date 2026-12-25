@@ -1,7 +1,7 @@
 //! Command line for wt-guard. Exit codes: 0 done, 1 failed, 2 wrong usage.
 
 use std::ffi::{OsStr, OsString};
-use std::io::Read;
+use std::io::{IsTerminal, Read, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
 use wt_guard::error::{Error, Result};
@@ -9,7 +9,7 @@ use wt_guard::repo::Worktree;
 use wt_guard::snapshot::{self, Outcome};
 use wt_guard::store::{self, Record};
 use wt_guard::vault::{self, Vault};
-use wt_guard::{gc, hook, restore, util};
+use wt_guard::{gc, hook, init, restore, util};
 
 const USAGE: &str = "\
 wt-guard: worktree insurance
@@ -28,6 +28,9 @@ usage:
       Remove old snapshots of this repository, and saved ignored files that no snapshot
       needs any more. Kept: everything for a day, then the last of each hour for a week and
       of each day for 30 days, and always the last 20 of every worktree.
+  wt-guard init [--dry-run] [--yes]
+      Add wt-guard to Claude Code's hooks, so that snapshots are taken automatically.
+      Shows the change and asks first; --yes does not ask, --dry-run only shows it.
   wt-guard hook claude
       For Claude Code's hook settings. Reads the hook input on standard input and
       snapshots when the event calls for it. Always exits 0 and prints nothing.
@@ -77,6 +80,7 @@ fn run(mut argv: Vec<OsString>) -> std::result::Result<(), Failure> {
         Some("show") => cmd_show(args),
         Some("restore") => cmd_restore(args),
         Some("gc") => cmd_gc(args),
+        Some("init") => cmd_init(args),
         Some("hook") => {
             cmd_hook(args);
             Ok(())
@@ -496,4 +500,67 @@ fn cmd_gc(mut args: Args) -> std::result::Result<(), Failure> {
         println!("git frees their space the next time it cleans up (`git gc`)");
     }
     Ok(())
+}
+
+fn cmd_init(mut args: Args) -> std::result::Result<(), Failure> {
+    let dry_run = args.flag("--dry-run");
+    let yes = args.flag("--yes");
+    args.finish()?;
+    let plan = init::plan(&init::claude_settings()?, &init::hook_command()?)?;
+    let file = plan.file.display();
+
+    if plan.is_empty() {
+        println!("already set up: Claude Code calls wt-guard from {file}");
+        note_disabled(&plan);
+        return Ok(());
+    }
+    println!("wt-guard adds this to {file}:\n");
+    println!("{}\n", plan.preview());
+    if !plan.present.is_empty() {
+        println!(
+            "already there and left as it is: {}",
+            plan.present.join(", ")
+        );
+    }
+    println!("Everything else in the file stays as it is.");
+    note_disabled(&plan);
+    if dry_run {
+        println!("nothing was changed; `wt-guard init` does it");
+        return Ok(());
+    }
+    if !yes {
+        if !std::io::stdin().is_terminal() {
+            return Err(Error::new(
+                "nothing was changed: there is nobody to ask; run it in a terminal, or with --yes",
+            )
+            .into());
+        }
+        print!("Add {} hook(s)? [y/N] ", plan.count());
+        std::io::stdout().flush().map_err(Error::from)?;
+        let mut answer = String::new();
+        std::io::stdin()
+            .read_line(&mut answer)
+            .map_err(Error::from)?;
+        if !init::is_yes(&answer) {
+            println!("nothing was changed");
+            return Ok(());
+        }
+    }
+    let backup = init::apply(&plan)?;
+    println!("added {} hook(s) to {file}", plan.count());
+    if let Some(backup) = backup {
+        println!("the file as it was: {}", backup.display());
+    }
+    println!(
+        "Claude Code normally picks this up by itself; after a session's next turn, `wt-guard ls` shows a snapshot"
+    );
+    Ok(())
+}
+
+fn note_disabled(plan: &init::Plan) {
+    if plan.disabled {
+        println!(
+            "note: \"disableAllHooks\" is true in this file, so Claude Code runs no hooks until that is removed"
+        );
+    }
 }

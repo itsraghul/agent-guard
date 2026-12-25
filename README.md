@@ -13,10 +13,10 @@ Not released, and not ready to rely on yet.
 
 | | |
 |---|---|
-| wt-guard `snap`, `ls`, `show`, `restore` | Work, with 128 tests, 93 of them against real repositories. They run on macOS and Linux for every push |
+| wt-guard `snap`, `ls`, `show`, `restore` | Work, with 151 tests, 106 of them against real repositories. They run on macOS and Linux for every push |
 | Saving gitignored files such as `.env` | Works. Copies are kept outside git, on this machine only |
-| Automatic snapshots from Claude Code | Works through `wt-guard hook claude`; tried with a real session on macOS only. You add the settings yourself, see below |
-| Timer, and `init` to install the settings | Not built |
+| Automatic snapshots from Claude Code | Works through `wt-guard hook claude`; tried with a real session on macOS only. `wt-guard init` adds the settings |
+| Timer | Not built |
 | Cleanup of old snapshots | Works through `wt-guard gc`. You run it yourself, once per repository; nothing runs it for you yet |
 | agentscope | A stub that prints "not implemented yet" |
 
@@ -102,7 +102,13 @@ Removing a snapshot cannot be undone once git has cleaned up, so look at `--dry-
 
 ### Automatic snapshots with Claude Code
 
-`wt-guard hook claude` is a command for Claude Code's hooks. Merge this into the `hooks` part of `~/.claude/settings.json`, with the full path to the binary if it is not on your `PATH`:
+```bash
+wt-guard init
+```
+
+`init` shows what it adds to Claude Code's settings (`~/.claude/settings.json`, or the one in `CLAUDE_CONFIG_DIR`) and asks before it writes. `--dry-run` only shows it, and `--yes` does not ask. The rest of the file stays as it is, byte for byte, and the old version is kept beside it as `settings.json.before-wt-guard-<time>`. Running it again changes nothing. A file it does not understand is left alone.
+
+To do it by hand, merge this into the `hooks` part of the file, with the full path to `wt-guard` in each command. An app started from the desktop may not have the `PATH` your terminal has:
 
 ```json
 {

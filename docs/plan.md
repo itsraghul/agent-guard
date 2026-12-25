@@ -2,7 +2,7 @@
 
 Written 2026-12-24. It follows [analysis.md](analysis.md) and replaces the algorithm and milestones in [the spec](spec/research-2026-12.md) where they differ. wt-guard is planned in detail. agentscope is outlined, and gets its detailed plan once wt-guard's MVP has shipped and decisions D1 and D5 are made.
 
-Sections 2.1, 2.2, 2.4 and 2.6 describe the code as built on 2026-12-24. Section 3.1 says which work packages are done and where the code departs from the first version of this plan.
+Sections 2.1, 2.2, 2.4, 2.6 and 2.7 describe the code as built on 2026-12-24. Section 3.1 says which work packages are done and where the code departs from the first version of this plan.
 
 The effort figures are my estimates, not measurements.
 
@@ -91,7 +91,19 @@ git frees the objects itself, when it next prunes. Not covered: the state direct
 
 A repository is registered the first time a hook fires in it or `wt-guard snap` runs in it. `wt-guard repos` lists and removes entries.
 
-### 2.6 Module layout
+### 2.6 Setting up the hooks
+
+`wt-guard init` adds the entries of section 2.5 to Claude Code's settings: `$CLAUDE_CONFIG_DIR/settings.json`, else `~/.claude/settings.json`.
+
+1. **Plan.** Parse the file. An event that already runs `wt-guard … hook claude`, in either of the two ways Claude Code allows a command to be written, is left as it is. A file that is not JSON, or whose `hooks` do not have the documented shape, is an error and nothing is written.
+2. **Edit the text, not the data.** `serde_json` sorts keys when it prints, so `json_edit.rs` finds the place in the text and inserts there, with the file's own indentation and line endings. The same change is made to the parsed value, and the edited text has to parse to exactly that.
+3. **Command.** The full path of the running program, quoted for `sh`, because an app started from the desktop does not have a terminal's `PATH`. If the `wt-guard` on `PATH` is the same program, that path is used, so a package manager can replace what it links to.
+4. **Ask.** Print only what is added, never the rest of the file, which can hold keys. Without a terminal and without `--yes`, stop.
+5. **Write.** A copy of the old file first, then the new one under another name with the same permissions, then a rename through any symlink. If the file changed since step 1, nothing is written.
+
+A test compares what `init` writes with the settings in the README and on the docs page.
+
+### 2.7 Module layout
 
 ```
 crates/wt-guard/src/
@@ -99,6 +111,8 @@ crates/wt-guard/src/
   git.rs        the only code that starts git: which binary, environment, identity, forced config
   repo.rs       worktree discovery, slugs, state paths
   shadow.rs     shadow index: seed, normalise flags, discard rules
+  init.rs       `init`: what to add to Claude Code's settings, asking, writing it safely
+  json_edit.rs  inserting into a JSON text without rewriting the rest
   hook.rs       `hook claude`: input, which worktrees to snapshot, time budget, log
   danger.rs     which shell commands can destroy work, and the paths they name
   vault.rs      ignored files: what to save, limits, content store, manifest, restore
@@ -116,12 +130,13 @@ crates/wt-guard/tests/
   vault.rs      16 tests
   hook.rs       13 tests, with recorded Claude Code input in fixtures/claude
   gc.rs         22 tests, some with a git that pauses or interferes at a chosen step
+  init.rs       13 tests, one of them in a terminal
 crates/session/src/
   lib.rs        state paths; later session ids and hook payload types shared with agentscope
 
 Not built yet:
   registry.rs     registered repositories (WP7)
-  init.rs         settings merge with a diff preview; timer units (WP7)
+  timer units, installed by init (WP7)
 ```
 
 `serde_json` (without its derive macros) is the only external crate, added for hook input. Argument parsing, JSON output, UTC dates, name hashes and file locks (in the standard library since Rust 1.89) are small hand-written pieces. I did that so the first slice would build without downloading anything I had not asked you about. `toml` is the candidate when a config file is added, and `clap` if the hand-written argument parser grows. Git is always the installed `git` binary, never a library, so behaviour matches what the user's own git does.
@@ -146,7 +161,7 @@ Each package is done when its tests pass on macOS and Linux. The experiment scri
 
 | WP | State |
 |---|---|
-| WP0 test harness | Done. 128 tests under `cargo test`: 35 unit, 93 against real repositories. GitHub Actions runs them on macOS and Linux for every push and pull request, and checks that Rust 1.89 still builds the code |
+| WP0 test harness | Done. 151 tests under `cargo test`: 45 unit, 106 against real repositories. GitHub Actions runs them on macOS and Linux for every push and pull request, and checks that Rust 1.89 still builds the code |
 | WP1 git runner, worktree model | Done |
 | WP2 shadow index, snapshot | Done |
 | WP3 list, show, dedupe | Done. No journal: refs and trailers are the record |
@@ -154,7 +169,8 @@ Each package is done when its tests pass on macOS and Linux. The experiment scri
 | WP5 restore | Done, vault files included. `--branch` always creates a new branch; it does not yet check out the original one |
 | WP6 Claude Code hook | Done: `wt-guard hook claude`. Not built: the optional deny. `SubagentStop` is tested with made-up input only; the other events with recorded input |
 | Cleanup (v0.2, item 1) | Done: `wt-guard gc`, section 2.4. Not built: running it by itself, which waits for the timer in WP7, and settings for the schedule |
-| WP7, WP8 | Not started: no timer, no `init`, no packaging |
+| WP7 registry, timer, `init` | `init` done for the hooks, section 2.6. Not built: the registry, the timer, `snap --all` |
+| WP8 packaging | Not started |
 
 To check that the tests guard what they claim to, I took 22 safeguards out of the code one at a time and ran the matching test. 19 have a test that fails without them; two of those tests had to be written or tightened first. Three have none:
 
@@ -167,6 +183,8 @@ The vault got the same check: 16 safeguards removed one at a time, 15 with a tes
 The hook: 12 safeguards removed, all 12 with a failing test. It was also run by a real Claude Code 2.1.334 session, with a local stand-in for the model that asked for `git worktree remove --force`: the worktree was snapshotted before it was removed and restored afterwards with its `.env`. In one of three such runs the background `Stop` hook left no log line; the likely cause is that Claude Code was exiting. Building it exposed a vault bug: temporary names were unique per process, and a hook snapshots several worktrees in one process, so one worktree's ignored files could be lost or saved for another. That is fixed and has a test.
 
 Cleanup: 24 safeguards removed, all 24 with a failing test. In the first round two had none, and both only matter during a race: the lock a snapshot holds until its ref exists, and the check that a ref still points where it did when it was judged. Each now has a test with a git that pauses or interferes at that exact step. A test that runs snapshots and cleanups side by side did not catch the first one.
+
+`init`: 24 safeguards removed, 23 with a failing test, one of those tests written afterwards. The one without is the comparison of the edited text with the edited value: it is there for a mistake in `json_edit.rs`, and no input is known that makes one. Claude Code 2.1.334 was then run with settings that only `init` had written, a path without wt-guard on it, and a local stand-in for the model that asked for `git worktree remove --force`. The worktree was snapshotted first and restored with its `.env`. The `Stop` hook again left no log line; `SessionEnd` did.
 
 Cleanup of a repository with 2,001 snapshots, all loose refs, removed 1,827 in 2.8 s at load 10; with nothing to remove it took 0.08 s. One run, by hand.
 

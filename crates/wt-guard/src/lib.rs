@@ -9,13 +9,17 @@
 //!   a directory that is new or empty;
 //! - inside a repository wt-guard writes objects and refs under `refs/agent-backup/`, and
 //!   nothing else. Only [`gc`] deletes snapshots or vault files. Its own files live in the state directory, and so do copies of ignored
-//!   files (the vault), which must not end up where a push could send them.
+//!   files (the vault), which must not end up where a push could send them;
+//! - outside those two places it writes one file, the agent's settings, in [`init`] and only
+//!   after the person agreed.
 
 pub mod danger;
 pub mod error;
 pub mod gc;
 pub mod git;
 pub mod hook;
+pub mod init;
+pub mod json_edit;
 pub mod lock;
 pub mod repo;
 pub mod restore;

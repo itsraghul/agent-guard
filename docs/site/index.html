@@ -127,6 +127,7 @@ note: 1 ignored path(s) were not saved; see `wt-guard show s_93e875e`</pre></div
 <tr><td><code>wt-guard ls</code></td><td>Lists this repository's snapshots, deleted worktrees first. <code>--json</code> for scripts.</td></tr>
 <tr><td><code>wt-guard show ID</code></td><td>Shows what a snapshot holds and what it left out.</td></tr>
 <tr><td><code>wt-guard restore ID --to DIR</code></td><td>Rebuilds the worktree in a new or empty directory, on a new branch. <code>--branch NAME</code> names the branch, <code>--dry-run</code> only prints the steps.</td></tr>
+<tr><td><code>wt-guard init</code></td><td>Adds wt-guard to Claude Code's hooks. <code>--dry-run</code> only shows the change, <code>--yes</code> does not ask. <a href="#hooks">Details</a></td></tr>
 <tr><td><code>wt-guard gc</code></td><td>Removes old snapshots of this repository. <code>--dry-run</code> only lists them. <a href="#remove">What it keeps</a></td></tr>
 <tr><td><code>wt-guard hook claude</code></td><td>For Claude Code's hook settings. You don't run it by hand.</td></tr>
 </tbody></table>
@@ -135,7 +136,11 @@ note: 1 ignored path(s) were not saved; see `wt-guard show s_93e875e`</pre></div
 
 <section id="hooks" class="white">
 <h2>Snapshot automatically with Claude Code</h2>
-<p><span>Claude Code can run wt-guard for you through its hooks. Merge this into <code>~/.claude/settings.json</code>. If the file already has a <code>hooks</code> part, add these entries to it and keep yours. If Claude Code can't find <code>wt-guard</code>, use its full path in each command.</span></p>
+<p><span>Claude Code can run wt-guard for you through its hooks. One command sets that up, for every repository you use Claude Code in.</span></p>
+<div class="step"><div><h3>Add the hooks</h3><p>It shows what it adds to Claude Code's settings and asks before it writes. Your own settings and hooks stay as they are, and the old file is kept beside the new one.</p></div>
+<div><pre>wt-guard init</pre></div></div>
+<h3 style="margin-top:20px">Or add them by hand</h3>
+<p>Merge this into <code>~/.claude/settings.json</code>. If the file already has a <code>hooks</code> part, add these entries to it and keep yours. Use the full path to <code>wt-guard</code> in each command, because an app started from the desktop may not find it otherwise.</p>
 <pre id="settings">{
   "hooks": {
     "SessionStart": [{ "hooks": [{ "type": "command", "command": "wt-guard hook claude", "async": true }] }],
@@ -212,6 +217,7 @@ git worktree add ../recovered COMMIT</pre></div>
 <table class="stack"><thead><tr><th>File in <code>crates/wt-guard/src</code></th><th>Responsibility</th></tr></thead><tbody>
 <tr><td><code>main.rs</code></td><td>Command line and exit codes</td></tr>
 <tr><td><code>hook.rs</code>, <code>danger.rs</code></td><td>The Claude Code hook; which shell commands can destroy work, and what they could reach</td></tr>
+<tr><td><code>init.rs</code>, <code>json_edit.rs</code></td><td>Adding the hooks to a settings file without disturbing the rest of it</td></tr>
 <tr><td><code>snapshot.rs</code>, <code>shadow.rs</code></td><td>Taking a snapshot; the private index it is built in</td></tr>
 <tr><td><code>vault.rs</code></td><td>Gitignored files: selection, limits, storage and restore</td></tr>
 <tr><td><code>store.rs</code>, <code>restore.rs</code></td><td>Reading snapshots back from refs; rebuilding a worktree</td></tr>
@@ -224,8 +230,8 @@ git worktree add ../recovered COMMIT</pre></div>
 <h2>Tested against real git, in throwaway repositories</h2>
 <div class="two">
 <div>
-<p class="fig">128 tests</p>
-<p>93 of them run the real <code>wt-guard</code> program and the installed git. No part of git is faked. Each one gets a temporary directory with its own home, settings and state folder, so your repositories and git config are never touched. <a href="https://github.com/itsraghul/agent-guard/actions/workflows/test.yml">GitHub runs them</a> on macOS and Linux for every change.</p>
+<p class="fig">151 tests</p>
+<p>106 of them run the real <code>wt-guard</code> program and the installed git. No part of git is faked. Each one gets a temporary directory with its own home, settings and state folder, so your repositories and git config are never touched. <a href="https://github.com/itsraghul/agent-guard/actions/workflows/test.yml">GitHub runs them</a> on macOS and Linux for every change.</p>
 <pre>git clone https://github.com/itsraghul/agent-guard
 cd agent-guard
 cargo test</pre>
@@ -233,16 +239,17 @@ cargo test</pre>
 <pre>cargo test -p wt-guard --test hook</pre>
 </div>
 <div id="bars">
-<div class="bar"><b>unit</b><div><i style="width:88%"></i>35</div><p>Command matching, limits, paths, file formats, what cleanup keeps</p></div>
-<div class="bar"><b>snapshot</b><div><i style="width:77.9%"></i>31</div><p>Index untouched, conflicts, sparse checkouts, odd files, odd settings</p></div>
-<div class="bar"><b>gc</b><div><i style="width:55.3%"></i>22</div><p>What stays, what goes, and cleanup at the same time as snapshots</p></div>
-<div class="bar"><b>vault</b><div><i style="width:40.2%"></i>16</div><p>Secrets stay out of git, damaged copies are refused, modes come back</p></div>
-<div class="bar"><b>hook</b><div><i style="width:32.7%"></i>13</div><p>Recorded Claude Code input, bad input, time limit, which worktrees are covered</p></div>
-<div class="bar"><b>restore</b><div><i style="width:27.7%"></i>11</div><p>After <code>worktree remove</code>, <code>rm -rf</code>, branch deletion and <code>git gc</code></p></div>
+<div class="bar"><b>unit</b><div><i style="width:88%"></i>45</div><p>Command matching, limits, paths, file formats, what cleanup keeps</p></div>
+<div class="bar"><b>snapshot</b><div><i style="width:60.6%"></i>31</div><p>Index untouched, conflicts, sparse checkouts, odd files, odd settings</p></div>
+<div class="bar"><b>gc</b><div><i style="width:43%"></i>22</div><p>What stays, what goes, and cleanup at the same time as snapshots</p></div>
+<div class="bar"><b>vault</b><div><i style="width:31.3%"></i>16</div><p>Secrets stay out of git, damaged copies are refused, modes come back</p></div>
+<div class="bar"><b>hook</b><div><i style="width:25.4%"></i>13</div><p>Recorded Claude Code input, bad input, time limit, which worktrees are covered</p></div>
+<div class="bar"><b>init</b><div><i style="width:25.4%"></i>13</div><p>Settings kept byte for byte, asking first, files it can't read, the command really works</p></div>
+<div class="bar"><b>restore</b><div><i style="width:21.5%"></i>11</div><p>After <code>worktree remove</code>, <code>rm -rf</code>, branch deletion and <code>git gc</code></p></div>
 </div></div>
 <div class="two" style="margin-top:40px">
-<div><h3>Do the tests catch mistakes?</h3><p>74 safeguards were taken out of the code, one at a time. For 70 of them a test failed, as it should. The other four are precautions no test could trigger on the test machine; <code>docs/plan.md</code> lists them.</p></div>
-<div><h3>Did it work with a real agent?</h3><p>Yes, on macOS. Claude Code 2.1.334 ran with the hooks on, with a small script standing in for the model. It removed a worktree. The hook had snapshotted it first, and restore brought it back with its <code>.env</code>.</p></div>
+<div><h3>Do the tests catch mistakes?</h3><p>98 safeguards were taken out of the code, one at a time. For 93 of them a test failed, as it should. The other five are precautions no test could trigger on the test machine; <code>docs/plan.md</code> lists them.</p></div>
+<div><h3>Did it work with a real agent?</h3><p>Yes, on macOS. Claude Code 2.1.334 ran with the hooks that <code>wt-guard init</code> added, with a small script standing in for the model. It removed a worktree. The hook had snapshotted it first, and restore brought it back with its <code>.env</code>.</p></div>
 </div>
 <div class="step" style="margin-top:20px"><div><h3>Add a test</h3><p>Put it in a file under <code>crates/wt-guard/tests</code>. The <code>Sandbox</code> helper makes the repository and runs the program.</p></div>
 <div><pre>#[test]
