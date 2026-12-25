@@ -13,7 +13,7 @@ Not released, and not ready to rely on yet.
 
 | | |
 |---|---|
-| wt-guard `snap`, `ls`, `show`, `restore` | Work, with 151 tests, 106 of them against real repositories. They run on macOS and Linux for every push |
+| wt-guard `snap`, `ls`, `show`, `restore` | Work, with 164 tests, 109 of them against real repositories. They run on macOS and Linux for every push |
 | Saving gitignored files such as `.env` | Works. Copies are kept outside git, on this machine only |
 | Automatic snapshots from Claude Code | Works through `wt-guard hook claude`; tried with a real session on macOS only. `wt-guard init` adds the settings |
 | Timer | Not built |
@@ -128,7 +128,7 @@ The `timeout` on `SessionEnd` matters: without one, Claude Code gives all `Sessi
 - **Before a destructive shell command** it snapshots the worktree the command runs in and every worktree the command could delete. Those commands are `rm -r`, `find -delete`, `git clean`, `git reset --hard`, `git worktree remove` and `prune`, `git rm -r`, `git stash -u`, and the forms of `git checkout`, `git switch` and `git restore` that discard changes. Any other command is let through in a few milliseconds.
 - **It never blocks the agent.** It always exits 0, prints nothing, and gives up after 10 seconds when the agent is waiting. What it did, and any error, is in `~/.local/state/wt-guard/hook.log`.
 
-It does not see a path held in a variable (`rm -rf "$DIR"`), a script that deletes, or cleanup that Claude Code does itself, such as the "Remove worktree" choice on exit. The snapshots taken after each turn are the cover for those. It also cannot help when the main repository itself is deleted, because the snapshots are inside it.
+It works out what a command is aimed at from its text: it follows `cd`, variables and loops in the same command, wildcards and pipes. It does not see a variable set somewhere else (`rm -rf "$DIR"`; the worktree you are in is still snapshotted), a script that deletes, or cleanup that Claude Code does itself, such as the "Remove worktree" choice on exit. The snapshots taken after each turn are the cover for those. It also cannot help when the main repository itself is deleted, because the snapshots are inside it.
 
 ### Without wt-guard
 

@@ -87,7 +87,7 @@ git frees the objects itself, when it next prunes. Not covered: the state direct
 | Claude `SessionStart` | Background (`"async": true`) | Seeds the shadow index so later snapshots are fast; registers the repository |
 | Claude `Stop`, `SubagentStop` | Background | One snapshot per agent turn |
 | Claude `SessionEnd` | Foreground, with its own `timeout` | Last chance before exit cleanup. Also the cover for a background `Stop` hook that Claude Code cuts off while exiting. Without a `timeout` in the settings, all `SessionEnd` hooks share 1.5 s |
-| Claude `PreToolUse` on Bash | Foreground, when the command matches the destructive list | Snapshots the worktree containing the working directory, plus every worktree the command names or, for a command that deletes directories, that lies under a directory it names. No registry is needed: worktrees come from `git worktree list` of each repository the command touches. May take up to 10 s, because the command about to run destroys data |
+| Claude `PreToolUse` on Bash | Foreground, when the command matches the destructive list | Snapshots the worktree containing the working directory, plus every worktree the destructive command is aimed at or, for a command that deletes directories, that lies under a directory it is aimed at. Only that command's own arguments count, read the way a shell reads them (`cd`, subshells, quoted scripts, variables and loops in the same command, braces, wildcards). When they cannot be read, the paths piped or substituted in are used, and the directory it runs in without what is below it. No registry is needed: worktrees come from `git worktree list` of each repository the command touches. May take up to 10 s, because the command about to run destroys data |
 
 A repository is registered the first time a hook fires in it or `wt-guard snap` runs in it. `wt-guard repos` lists and removes entries.
 
@@ -114,7 +114,8 @@ crates/wt-guard/src/
   init.rs       `init`: what to add to Claude Code's settings, asking, writing it safely
   json_edit.rs  inserting into a JSON text without rewriting the rest
   hook.rs       `hook claude`: input, which worktrees to snapshot, time budget, log
-  danger.rs     which shell commands can destroy work, and the paths they name
+  danger.rs     which shell commands can destroy work
+  reach.rs      what such a command is aimed at
   vault.rs      ignored files: what to save, limits, content store, manifest, restore
   snapshot.rs   the algorithm in 2.2
   store.rs      reading snapshots back from refs and trailers, and removing them
@@ -128,7 +129,7 @@ crates/wt-guard/tests/
   snapshot.rs   31 tests
   restore.rs    11 tests
   vault.rs      16 tests
-  hook.rs       13 tests, with recorded Claude Code input in fixtures/claude
+  hook.rs       16 tests, with recorded Claude Code input in fixtures/claude
   gc.rs         22 tests, some with a git that pauses or interferes at a chosen step
   init.rs       13 tests, one of them in a terminal
 crates/session/src/
@@ -161,7 +162,7 @@ Each package is done when its tests pass on macOS and Linux. The experiment scri
 
 | WP | State |
 |---|---|
-| WP0 test harness | Done. 151 tests under `cargo test`: 45 unit, 106 against real repositories. GitHub Actions runs them on macOS and Linux for every push and pull request, and checks that Rust 1.89 still builds the code |
+| WP0 test harness | Done. 164 tests under `cargo test`: 55 unit, 109 against real repositories. GitHub Actions runs them on macOS and Linux for every push and pull request, and checks that Rust 1.89 still builds the code |
 | WP1 git runner, worktree model | Done |
 | WP2 shadow index, snapshot | Done |
 | WP3 list, show, dedupe | Done. No journal: refs and trailers are the record |
@@ -181,6 +182,8 @@ To check that the tests guard what they claim to, I took 22 safeguards out of th
 The vault got the same check: 16 safeguards removed one at a time, 15 with a test that fails without them. Three of those tests had to be written first (a file already in place on restore, and an edit that keeps a file's size and modification time). The one without is the two-second rest before a hash is remembered. It matters on filesystems with one-second timestamps; on APFS the change time, which has nanoseconds and cannot be set back, already catches the edit.
 
 The hook: 12 safeguards removed, all 12 with a failing test. It was also run by a real Claude Code 2.1.334 session, with a local stand-in for the model that asked for `git worktree remove --force`: the worktree was snapshotted before it was removed and restored afterwards with its `.env`. In one of three such runs the background `Stop` hook left no log line; the likely cause is that Claude Code was exiting. Building it exposed a vault bug: temporary names were unique per process, and a hook snapshots several worktrees in one process, so one worktree's ignored files could be lost or saved for another. That is fixed and has a test.
+
+Which worktrees a command could reach was first guessed from every word of the command. On the first day of real use that went wrong: a command with `cd ..` in it that removed one small directory made the hook snapshot 19 other worktrees, 150 MB in 2.1 s. `reach.rs` replaced the guess. Replayed on the 55 destructive commands of the session that built this, the old code picked more than one worktree once (22 of them) and the new code never did; worktrees those commands had already deleted could not count. 25 safeguards removed, all 25 with a failing test. Still too wide: text that is only quoted, such as a commit message containing `rm -rf ..`, is read as if it were run.
 
 Cleanup: 24 safeguards removed, all 24 with a failing test. In the first round two had none, and both only matter during a race: the lock a snapshot holds until its ref exists, and the check that a ref still points where it did when it was judged. Each now has a test with a git that pauses or interferes at that exact step. A test that runs snapshots and cleanups side by side did not catch the first one.
 

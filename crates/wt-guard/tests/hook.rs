@@ -46,7 +46,10 @@ fn event(name: &str, cwd: &Path) -> String {
 }
 
 fn bash(cwd: &Path, command: &str) -> String {
-    let command = command.replace('\\', "\\\\").replace('"', "\\\"");
+    let command = command
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace('\n', "\\n");
     format!(
         r#"{{"session_id":"sess-42","cwd":"{}","hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{{"command":"{command}","description":"d"}},"tool_use_id":"toolu_1"}}"#,
         cwd.display()
@@ -307,7 +310,8 @@ fn a_worktree_is_found_however_the_command_refers_to_it() {
         ("git worktree remove -f fox", "main"),
         ("git worktree remove -f trees/fox/", "main"),
         ("cd ../other && rm -rf ../trees/fox", "main"),
-        ("cd / ; rm -rf ../trees", "main"),
+        // The `cd` fails, and the shell stays where it was.
+        ("cd /no/such/dir ; rm -rf ../trees", "main"),
         ("rm -rf trees", "."),
         ("git -C main worktree remove --force ../trees/fox", "."),
     ] {
@@ -322,6 +326,75 @@ fn a_worktree_is_found_however_the_command_refers_to_it() {
             log(&sb)
         );
     }
+}
+
+// This happened: a command that removed one small directory and had a `cd ..` in it made the
+// hook snapshot every repository in the parent directory, 19 worktrees and 150 MB.
+#[test]
+fn a_directory_the_command_only_passes_through_is_not_a_target() {
+    let sb = Sandbox::new();
+    let main = dirty_repo(&sb);
+    let neighbour = sb.repo("neighbour");
+    write(neighbour.join("new.txt"), "x\n");
+    add_worktree(&sb, &main, &sb.root.join("fox"), "fox");
+    std::fs::create_dir_all(sb.root.join("state-of-test/one")).unwrap();
+    for command in [
+        "cd ../state-of-test/one && ls && cd .. && rm -rf one; ls ..",
+        "cd ../state-of-test/one && [ \"$(cat x)\" = \"K=1\" ] && cd .. && rm -rf one",
+        "ls .. && rm -rf build",
+        "cp -r ../neighbour/src ../copy; rm -rf build",
+        "D=$(mktemp -d); ls ..; rm -rf \"$D\"",
+        "cd .. && git -C main clean -fd",
+        "cd .. && rm -rf \"$SOMEWHERE\"",
+    ] {
+        hook(&sb, &bash(&main, command));
+        assert!(latest(&sb, &main, "main").is_some(), "{command}");
+        assert_eq!(sb.snapshot_count(&neighbour), 0, "{command}\n{}", log(&sb));
+        assert!(latest(&sb, &main, "fox").is_none(), "{command}");
+    }
+    // Aimed at the parent directory itself, the same hook covers all of it.
+    hook(&sb, &bash(&main, "cd .. && rm -rf ./*"));
+    assert_eq!(sb.snapshot_count(&neighbour), 1, "{}", log(&sb));
+    assert!(latest(&sb, &main, "fox").is_some());
+}
+
+#[test]
+fn a_target_the_command_works_out_is_followed() {
+    for command in [
+        "T=../trees; rm -rf \"$T/fox\"",
+        "for t in fox owl; do rm -rf \"../trees/$t\"; done",
+        "rm -rf ../trees/{fox,owl}",
+        "rm -rf ../trees/f*",
+        "rm -rf ../tr*/fox",
+        "ls -d ../trees/* | xargs rm -rf",
+        "find ../trees -maxdepth 1 -name fox -exec rm -rf {} +",
+        "rm -rf $(ls -d ../trees/fox)",
+        "ls ../trees | while read t; do rm -rf \"../trees/$t\"; done",
+        "git worktree list | grep fox | cut -d' ' -f1 | xargs git worktree remove --force",
+        "cat > n.txt <<EOF\nit's a note\nEOF\nrm -rf ../trees/fox",
+    ] {
+        let sb = Sandbox::new();
+        let main = dirty_repo(&sb);
+        add_worktree(&sb, &main, &sb.root.join("trees/fox"), "fox");
+        hook(&sb, &bash(&main, command));
+        assert!(
+            latest(&sb, &main, "fox").is_some(),
+            "{command}\n{}",
+            log(&sb)
+        );
+    }
+}
+
+#[test]
+fn a_wildcard_reaches_only_what_it_matches() {
+    let sb = Sandbox::new();
+    let main = dirty_repo(&sb);
+    for name in ["fox-1", "fox-2", "owl"] {
+        add_worktree(&sb, &main, &sb.root.join("trees").join(name), name);
+    }
+    hook(&sb, &bash(&main, "rm -rf ../trees/fox-*"));
+    assert!(latest(&sb, &main, "fox-1").is_some() && latest(&sb, &main, "fox-2").is_some());
+    assert!(latest(&sb, &main, "owl").is_none(), "{}", log(&sb));
 }
 
 // The worktrees of one repository share a vault. Snapshotting them side by side must not mix

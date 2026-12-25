@@ -1,20 +1,18 @@
 //! Telling a shell command that can destroy work in a worktree from one that cannot.
 //!
 //! A hook sees every command an agent runs, and a snapshot before each would be wasted on
-//! `ls` and `cargo test`. This module reads the command text and answers two questions:
-//! does it match a rule for commands that delete or overwrite files, and which paths does it
-//! name. It runs no program and touches no file, so a harmless command costs microseconds.
+//! `ls` and `cargo test`. This module reads the command text and says whether it matches a
+//! rule for commands that delete or overwrite files. It runs no program and touches no file,
+//! so a harmless command costs microseconds. What a matching command is aimed at is worked
+//! out in [`crate::reach`].
 //!
 //! The reading is deliberately loose. Quotes are dropped before matching, so a command
 //! inside `bash -c "…"` or after `sudo`, `xargs` or `env` is still seen. The price is a
 //! snapshot for `echo "rm -rf"`, which costs a fraction of a second and loses nothing. The
 //! other mistake, missing a real deletion, is the one that matters.
 //!
-//! What it cannot see: a path held in a variable (`rm -rf "$DIR"`), a script that deletes
-//! (`./clean.sh`), and anything a program does on its own. The worktree the command runs
-//! in is snapshotted whenever a rule matches, which covers the usual case.
-
-use std::path::{Component, Path, PathBuf};
+//! What it cannot see: a script that deletes (`./clean.sh`), and anything a program does on
+//! its own. The snapshot after each turn is the cover for those.
 
 /// A rule a command matched. The label is recorded in the snapshot, the command is not: a
 /// command line can hold a token or a password, and snapshot refs can be pushed.
@@ -37,7 +35,10 @@ impl Rule {
 
 /// The first destructive rule `command` matches, if any.
 pub fn destructive(command: &str) -> Option<Rule> {
-    segments(command).iter().find_map(|words| rule_for(words))
+    segments(command)
+        .iter()
+        .find_map(|words| rule_at(words))
+        .map(|(_, rule)| rule)
 }
 
 /// The command as lists of words, one list per simple command. Quotes are removed and what
@@ -90,7 +91,8 @@ fn has_word(words: &[String], wanted: &[&str]) -> bool {
     words.iter().any(|w| wanted.contains(&w.as_str()))
 }
 
-fn rule_for(words: &[String]) -> Option<Rule> {
+/// The rule one simple command matches, and which of its words is the program.
+pub(crate) fn rule_at(words: &[String]) -> Option<(usize, Rule)> {
     // The program need not come first: `sudo rm`, `xargs rm`, `env X=1 rm`, `bash -c rm`.
     for (at, word) in words.iter().enumerate() {
         let rest = &words[at + 1..];
@@ -103,7 +105,7 @@ fn rule_for(words: &[String]) -> Option<Rule> {
             _ => None,
         };
         if let Some(label) = label {
-            return Some(Rule { label });
+            return Some((at, Rule { label }));
         }
     }
     None
@@ -146,127 +148,6 @@ fn git_rule(args: &[String]) -> Option<&'static str> {
         "rm" if has_short_flag(rest, &['r', 'f']) || has_word(rest, &["--force"]) => Some("git rm"),
         _ => None,
     }
-}
-
-/// Paths the command may be about, as absolute paths without `.` or `..`. Every word is
-/// tried, both as the shell would split it and with quotes dropped, because a path can be
-/// an argument, follow `cd`, or sit inside a quoted script. A word with a wildcard gives the
-/// directory the wildcard is in. A relative path is tried from `cwd` and from every directory
-/// the command changes to. Nothing is checked against the disk here.
-pub fn named_paths(command: &str, cwd: &Path) -> Vec<PathBuf> {
-    let words = words(command);
-    let mut bases = vec![cwd.to_path_buf()];
-    for pair in words.windows(2) {
-        if matches!(pair[0].as_str(), "cd" | "pushd" | "-C") && bases.len() < 8 {
-            let from = bases.last().unwrap_or(&bases[0]).clone();
-            let to = normalize(&from.join(&pair[1]));
-            if !bases.contains(&to) {
-                bases.push(to);
-            }
-        }
-    }
-    let mut paths: Vec<PathBuf> = Vec::new();
-    for word in words {
-        // `--git-dir=/x` and `VAR=/x` name the part after the equals sign.
-        let word = match word.split_once('=') {
-            Some((_, value)) if !value.is_empty() => value.to_string(),
-            _ => word,
-        };
-        if word.starts_with('-') || word.contains('$') {
-            continue;
-        }
-        let word = match word.find(['*', '?', '[']) {
-            Some(wild) => match word[..wild].rfind('/') {
-                Some(slash) => word[..=slash].to_string(),
-                None => ".".to_string(),
-            },
-            None => word,
-        };
-        let word = match word.strip_prefix("~/") {
-            Some(rest) => match std::env::var_os("HOME") {
-                Some(home) => Path::new(&home).join(rest),
-                None => continue,
-            },
-            None => PathBuf::from(word),
-        };
-        for base in &bases {
-            let path = normalize(&base.join(&word));
-            if !paths.contains(&path) {
-                paths.push(path);
-            }
-        }
-        if paths.len() >= MAX_PATHS {
-            break;
-        }
-    }
-    paths.truncate(MAX_PATHS);
-    paths
-}
-
-/// Every word of the command, as the shell would split it and with quotes dropped.
-pub fn words(command: &str) -> Vec<String> {
-    let mut words = shell_words(command);
-    for word in segments(command).into_iter().flatten() {
-        if !words.contains(&word) {
-            words.push(word);
-        }
-    }
-    words
-}
-
-/// More words than this in one command are not worth a look each: the worktree the command
-/// runs in is snapshotted anyway.
-const MAX_PATHS: usize = 256;
-
-/// Words as a shell would split them: quotes group, a backslash keeps the next character.
-fn shell_words(command: &str) -> Vec<String> {
-    let mut words = Vec::new();
-    let mut word = String::new();
-    let mut quote: Option<char> = None;
-    let mut started = false;
-    let mut chars = command.chars();
-    while let Some(c) = chars.next() {
-        match (quote, c) {
-            (Some(q), c) if c == q => quote = None,
-            (Some(_), c) => word.push(c),
-            (None, '"' | '\'') => {
-                quote = Some(c);
-                started = true;
-            }
-            (None, '\\') => {
-                if let Some(next) = chars.next() {
-                    word.push(next);
-                }
-            }
-            (None, c) if c.is_whitespace() || matches!(c, ';' | '&' | '|' | '(' | ')' | '`') => {
-                if started || !word.is_empty() {
-                    words.push(std::mem::take(&mut word));
-                }
-                started = false;
-            }
-            (None, c) => word.push(c),
-        }
-    }
-    if started || !word.is_empty() {
-        words.push(word);
-    }
-    words.retain(|w| !w.is_empty());
-    words
-}
-
-/// The path without `.` and `..`, worked out from the text alone.
-pub fn normalize(path: &Path) -> PathBuf {
-    let mut clean = PathBuf::new();
-    for part in path.components() {
-        match part {
-            Component::ParentDir => {
-                clean.pop();
-            }
-            Component::CurDir => {}
-            other => clean.push(other.as_os_str()),
-        }
-    }
-    clean
 }
 
 #[cfg(test)]
@@ -362,50 +243,5 @@ mod tests {
             label("git commit -m 'git clean -fd broke it'"),
             Some("git clean")
         );
-    }
-
-    #[test]
-    fn paths_are_taken_from_every_word() {
-        let cwd = Path::new("/work/repo");
-        let paths = |command: &str| -> Vec<String> {
-            named_paths(command, cwd)
-                .iter()
-                .map(|p| p.display().to_string())
-                .collect()
-        };
-        let has = |command: &str, path: &str| {
-            assert!(
-                paths(command).contains(&path.to_string()),
-                "{command} should name {path}, got {:?}",
-                paths(command)
-            );
-        };
-        has("rm -rf ../wt-a", "/work/wt-a");
-        has(
-            "git worktree remove --force .claude/worktrees/fox",
-            "/work/repo/.claude/worktrees/fox",
-        );
-        has("rm -rf /abs/dir/", "/abs/dir");
-        has("cd ../other && rm -rf .", "/work/other");
-        has("rm -rf 'my dir/sub'", "/work/repo/my dir/sub");
-        has("rm -rf my\\ dir", "/work/repo/my dir");
-        has("bash -c \"rm -rf ../wt-b\"", "/work/wt-b");
-        has("git --git-dir=/x/.git --work-tree=/x clean -fd", "/x");
-        has("rm -rf ../wt-*", "/work");
-        has("rm -rf .claude/worktrees/*", "/work/repo/.claude/worktrees");
-        has("rm -rf *", "/work/repo");
-        has("cd ../a/b && rm -rf ../c", "/work/a/c");
-        has("cd .. && cd a && rm -rf x", "/work/a/x");
-        has("git -C ../other worktree remove wt", "/work/other/wt");
-        // Options and variables name nothing.
-        assert!(!paths("rm -rf $TARGET").iter().any(|p| p.contains('$')));
-        assert!(!paths("rm -rf x").iter().any(|p| p.ends_with("-rf")));
-        assert!(named_paths(&"a ".repeat(500), cwd).len() <= MAX_PATHS);
-    }
-
-    #[test]
-    fn normalize_resolves_dots_without_the_disk() {
-        assert_eq!(normalize(Path::new("/a/b/../c/./d")), Path::new("/a/c/d"));
-        assert_eq!(normalize(Path::new("/../..")), Path::new("/"));
     }
 }

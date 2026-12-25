@@ -12,14 +12,15 @@
 //!
 //! What each event does:
 //! - `PreToolUse` for the Bash tool: nothing, unless the command matches a rule in
-//!   [`crate::danger`]. Then the worktree the command runs in is snapshotted, and so is every
-//!   worktree the command names or that lies under a directory it names.
+//!   [`crate::danger`]. Then the worktree the session is in is snapshotted, and so is every
+//!   worktree the command could reach, which [`crate::reach`] works out.
 //! - `PreToolUse` for any other tool: nothing.
 //! - Every other event (`SessionStart`, `Stop`, `SubagentStop`, `SessionEnd`): one snapshot of
 //!   the worktree the session is in. An unchanged worktree costs a comparison and adds nothing.
 
 use crate::danger;
 use crate::error::{Context, Error, Result};
+use crate::reach::{self, World};
 use crate::repo::Worktree;
 use crate::snapshot::{self, Outcome};
 use crate::store;
@@ -176,7 +177,7 @@ fn carry_out(event: &Event, job: &Job) -> Result<Vec<String>> {
             Err(_) => return Ok(vec![format!("{} is not in a git worktree", cwd.display())]),
         },
         Job::Before { rule, command } => (
-            targets(&cwd, *rule, command),
+            targets(&cwd, command),
             store::BEFORE_COMMAND.to_string(),
             Some(format!("taken before a command matching: {}", rule.label)),
         ),
@@ -220,29 +221,36 @@ fn describe(wt: &Worktree, outcome: Result<Outcome>) -> String {
 /// More worktrees than this are not snapshotted for one command.
 const MAX_TARGETS: usize = 32;
 
-/// The worktrees a destructive command could reach: the one it runs in, any it names, and,
-/// for a command that deletes directories, any that lie under a directory it names
-/// (`rm -rf .claude/worktrees`).
-pub fn targets(cwd: &Path, rule: danger::Rule, command: &str) -> Vec<Worktree> {
+/// The worktrees a destructive command could reach: the one the session is in, any the command
+/// is aimed at, and, for a command that deletes directories, any that lie under a directory it
+/// is aimed at (`rm -rf .claude/worktrees`).
+pub fn targets(cwd: &Path, command: &str) -> Vec<Worktree> {
     // git reports a worktree's top with symlinks resolved, so paths are compared that way.
     let real = |p: &Path| p.canonicalize().ok();
     let cwd = real(cwd).unwrap_or_else(|| cwd.to_path_buf());
-    let mut named: Vec<PathBuf> = Vec::new();
-    for path in danger::named_paths(command, &cwd) {
-        // A word that is no path on disk names nothing.
-        if let Some(path) = real(&path)
-            && !named.contains(&path)
-        {
-            named.push(path);
+    let world = World {
+        home: std::env::var_os("HOME").map(PathBuf::from),
+        is_dir: &|p| p.is_dir(),
+    };
+    let reach = reach::reach(command, &cwd, &world);
+    let mut aimed: Vec<(PathBuf, bool)> = Vec::new();
+    for target in &reach.targets {
+        // What is not on disk cannot be destroyed.
+        for path in reach::on_disk(&target.path) {
+            if let Some(path) = real(&path)
+                && !aimed.contains(&(path.clone(), target.sweeps))
+            {
+                aimed.push((path, target.sweeps));
+            }
         }
     }
 
-    // Where to look for a worktree. A named directory outside every repository can hold
-    // worktrees, so the entries directly in it are looked at too.
-    let mut look: Vec<PathBuf> = vec![cwd.clone()];
-    for path in &named {
+    // Where to look for a worktree. A directory outside every repository can hold worktrees,
+    // so when it is swept the entries directly in it are looked at too.
+    let mut look: Vec<PathBuf> = vec![cwd];
+    for (path, sweeps) in &aimed {
         look.push(path.clone());
-        if rule.sweeps() && path.is_dir() && !path.join(".git").exists() {
+        if *sweeps && path.is_dir() && !path.join(".git").exists() {
             let entries = fs::read_dir(path).into_iter().flatten().flatten();
             look.extend(
                 entries
@@ -279,14 +287,12 @@ pub fn targets(cwd: &Path, rule: danger::Rule, command: &str) -> Vec<Worktree> {
         }
     }
 
-    let words = danger::words(command);
     let reached = |top: &Path| {
         // `git worktree remove fox` takes the end of a path, not only a path.
-        let by_name = rule.label == "git worktree remove"
-            && words.iter().any(|w| top.ends_with(w.trim_end_matches('/')));
-        by_name
-            || (rule.sweeps() && named.iter().any(|dir| top.starts_with(dir)))
-            || (rule.sweeps_cwd() && top.starts_with(&cwd))
+        reach.names.iter().any(|name| top.ends_with(name))
+            || aimed
+                .iter()
+                .any(|(dir, sweeps)| *sweeps && top.starts_with(dir))
     };
     for top in tops.iter().filter(|top| reached(top)) {
         if !chosen.iter().any(|c| c.top == **top)

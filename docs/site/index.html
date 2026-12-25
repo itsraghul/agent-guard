@@ -216,7 +216,7 @@ git worktree add ../recovered COMMIT</pre></div>
 <h3 style="margin-top:36px">Where the code is</h3>
 <table class="stack"><thead><tr><th>File in <code>crates/wt-guard/src</code></th><th>Responsibility</th></tr></thead><tbody>
 <tr><td><code>main.rs</code></td><td>Command line and exit codes</td></tr>
-<tr><td><code>hook.rs</code>, <code>danger.rs</code></td><td>The Claude Code hook; which shell commands can destroy work, and what they could reach</td></tr>
+<tr><td><code>hook.rs</code>, <code>danger.rs</code>, <code>reach.rs</code></td><td>The Claude Code hook; which shell commands can destroy work, and what they could reach</td></tr>
 <tr><td><code>init.rs</code>, <code>json_edit.rs</code></td><td>Adding the hooks to a settings file without disturbing the rest of it</td></tr>
 <tr><td><code>snapshot.rs</code>, <code>shadow.rs</code></td><td>Taking a snapshot; the private index it is built in</td></tr>
 <tr><td><code>vault.rs</code></td><td>Gitignored files: selection, limits, storage and restore</td></tr>
@@ -230,8 +230,8 @@ git worktree add ../recovered COMMIT</pre></div>
 <h2>Tested against real git, in throwaway repositories</h2>
 <div class="two">
 <div>
-<p class="fig">151 tests</p>
-<p>106 of them run the real <code>wt-guard</code> program and the installed git. No part of git is faked. Each one gets a temporary directory with its own home, settings and state folder, so your repositories and git config are never touched. <a href="https://github.com/itsraghul/agent-guard/actions/workflows/test.yml">GitHub runs them</a> on macOS and Linux for every change.</p>
+<p class="fig">164 tests</p>
+<p>109 of them run the real <code>wt-guard</code> program and the installed git. No part of git is faked. Each one gets a temporary directory with its own home, settings and state folder, so your repositories and git config are never touched. <a href="https://github.com/itsraghul/agent-guard/actions/workflows/test.yml">GitHub runs them</a> on macOS and Linux for every change.</p>
 <pre>git clone https://github.com/itsraghul/agent-guard
 cd agent-guard
 cargo test</pre>
@@ -274,7 +274,7 @@ sh experiments/bench/snap-latency.sh</pre></div></div>
 <ul>
 <li><b>Deleting the main repository.</b> Snapshots live inside its <code>.git</code>, so they go too.</li>
 <li><b>A lost or replaced machine.</b> Nothing is copied off it.</li>
-<li><b>Deletions the hook can't read.</b> It misses a path in a variable, a script that deletes, and Claude Code's own cleanup on exit. The snapshot after each turn is the cover.</li>
+<li><b>Deletions the hook can't read.</b> It misses a variable set outside the command, a script that deletes, and Claude Code's own cleanup on exit. The snapshot after each turn is the cover.</li>
 <li><b>Work since the last snapshot.</b> There is no timer yet, so without hooks you get only the snapshots you take.</li>
 <li><b>Growing disk use.</b> Nothing removes old snapshots until you run <code>wt-guard gc</code>, in each repository.</li>
 <li><b>Pushing everything.</b> <code>git push --mirror</code> sends snapshot refs too, with your untracked files. Gitignored files stay in the vault unless you staged them.</li>

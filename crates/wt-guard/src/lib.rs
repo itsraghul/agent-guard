@@ -21,6 +21,7 @@ pub mod hook;
 pub mod init;
 pub mod json_edit;
 pub mod lock;
+pub mod reach;
 pub mod repo;
 pub mod restore;
 pub mod shadow;

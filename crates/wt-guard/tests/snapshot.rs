@@ -598,7 +598,8 @@ fn a_second_snapshot_of_the_same_worktree_steps_aside() {
 
     assert!(out.starts_with("skipped: another snapshot"), "{out}");
     assert_eq!(sb.snapshot_count(&r), 1);
-    drop(held);
+    // Closing is not enough: a program another test is starting may hold a copy of the file.
+    held.unlock().unwrap();
     sb.snap(&r);
     assert_eq!(sb.snapshot_count(&r), 2);
 }
