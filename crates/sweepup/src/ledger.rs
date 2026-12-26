@@ -307,9 +307,9 @@ mod tests {
     fn session_ids_are_ulids_and_sort_by_time() {
         // The example from the ULID specification.
         let id = ulid(1_469_918_176_385, [0; 10]);
-        assert_eq!(id, "as_01ARYZ6S410000000000000000");
+        assert_eq!(id, "su_01ARYZ6S410000000000000000");
         assert!(ulid(5, [255; 10]) < ulid(6, [0; 10]));
-        assert_eq!(ulid(0, [255; 10]), "as_0000000000ZZZZZZZZZZZZZZZZ");
+        assert_eq!(ulid(0, [255; 10]), "su_0000000000ZZZZZZZZZZZZZZZZ");
     }
 
     #[test]
@@ -320,7 +320,7 @@ mod tests {
             started: 1_766_000_000_123_456,
         };
         let ledger = Ledger {
-            session: "as_X".into(),
+            session: "su_X".into(),
             agent_name: "claude".into(),
             agent: identity(10),
             monitor: identity(11),

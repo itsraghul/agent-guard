@@ -1,6 +1,6 @@
 # Implementation plan
 
-Written 2026-12-24. It follows [analysis.md](analysis.md) and replaces the algorithm and milestones in [the spec](spec/research-2026-12.md) where they differ. wt-guard is planned in detail. agentscope is outlined in section 5, which also says what of it is built.
+Written 2026-12-24. It follows [analysis.md](analysis.md) and replaces the algorithm and milestones in [the spec](spec/research-2026-12.md) where they differ. wt-guard is planned in detail. sweepup is outlined in section 5, which also says what of it is built.
 
 Sections 2.1, 2.2, 2.4, 2.6 and 2.7 describe the code as built on 2026-12-24. Section 3.1 says which work packages are done and where the code departs from the first version of this plan.
 
@@ -14,7 +14,7 @@ The effort figures are my estimates, not measurements.
 | 2 | wt-guard MVP: work packages WP0 to WP8 | about 36 h, so 3 weekends |
 | 3 | Use it on your own repositories for a week; tune retention and budgets | — |
 | 4 | wt-guard v0.2 (section 4) | about 2 weekends |
-| 5 | agentscope v0.1, MCP wrapper first (section 5) | about 3 weekends |
+| 5 | sweepup v0.1, MCP wrapper first (section 5) | about 3 weekends |
 
 The spec estimated 16 to 20 hours for the MVP. The extra is the test harness and the fixes from the analysis, and they are what make the tool safe to trust.
 
@@ -150,7 +150,7 @@ crates/wt-guard/tests/
   init.rs       13 tests, one of them in a terminal
   timer.rs      11 tests, one of them for macOS only, with a stand-in for the scheduler
 crates/session/src/
-  lib.rs        state paths and UTC time, shared with agentscope
+  lib.rs        state paths and UTC time, shared with sweepup
 ```
 
 `serde_json` (without its derive macros) is the only external crate, added for hook input. Argument parsing, JSON output, UTC dates, name hashes and file locks (in the standard library since Rust 1.89) are small hand-written pieces. I did that so the first slice would build without downloading anything I had not asked you about. `toml` is the candidate when a config file is added, and `clap` if the hand-written argument parser grows. Git is always the installed `git` binary, never a library, so behaviour matches what the user's own git does.
@@ -245,7 +245,7 @@ In priority order:
 7. `wt-guard doctor`: worktrees under temp directories, mirror remotes, and the option of a `reference-transaction` hook.
 8. Restoring merge state from the saved unmerged listing.
 
-## 5. agentscope v0.1
+## 5. sweepup v0.1
 
 On macOS all of it is built except the sweep's timer (section 5.1). The MCP wrapper, A4, became a project of its own, `mcp-tether`; A1 to A3 were built and measured there and copied here.
 
@@ -259,7 +259,7 @@ One engine, two front ends. The engine holds the process table, the tracked set 
 | A4 | `mcp -- <server>`: stdio passed through, hang-up and parent exit watched separately | An `npx`-style wrapper chain with a detached grandchild leaves no processes after the client is killed with SIGKILL |
 | A5 | Ledger v1, written atomically | It survives being written and read; one with a missing field or another version is not acted on |
 | A6 | `run -- <agent>`: tag, detached monitor, exec; systemd scope on Linux | Exit code, Ctrl-C, Ctrl-Z and window resize behave as without the launcher; the leaker fixture leaves no tracked process 10 s after the agent exits |
-| A7 | `sweep --owner-gone` and its timer | After the agent and monitor are both killed, the next sweep clears recorded survivors and touches nothing else |
+| A7 | `clean`, and a timer for it | After the agent and monitor are both killed, the next one clears recorded survivors and touches nothing else |
 
 The Docker shim, `attach --from-hook` and the idle report stay in v0.2 as in the spec. `ps` is built already, because the ledger has all it needs.
 
@@ -271,12 +271,12 @@ The Docker shim, `attach --from-hook` and the idle report stay in v0.2 as in the
 | A4 | Done, in `mcp-tether` |
 | A5 | Done, without a JSON Schema |
 | A6 | Done on macOS. Ctrl-C, Ctrl-Z, resizing, the exit code and closing the window were compared with and without the launcher in a real terminal |
-| A7 | `sweep` is done, and every `run` does one. A timer is not |
+| A7 | `clean` is done, and every `run` does the same. A timer is not |
 
 How it works, where that differs from the spec:
 
 - **Topology (D5).** `run` starts a step in between, which leaves the terminal's session, starts the watcher and exits. `run` collects it, waits for the watcher to say it is ready, and then becomes the agent. The agent therefore has the pid the shell started, and no child it does not know.
-- **Descent, not tags, decides.** macOS keeps the unique id of the process that forked each process, and that survives the parent's exit. A process belongs to the session when its original parent does. The environment variable `AGENTSCOPE_SESSION` is a second way in, used in a sweep and when a session ends, and again each time one of the processes being stopped has gone: on a slow machine it can miss how a process was started. It counts only for orphans, processes whose own parent has exited, because `open` hands the variable to the apps it opens. macOS hides the environment of Apple's own programs, so it cannot be the only way in.
+- **Descent, not tags, decides.** macOS keeps the unique id of the process that forked each process, and that survives the parent's exit. A process belongs to the session when its original parent does. The environment variable `SWEEPUP_SESSION` is a second way in, used in a sweep and when a session ends, and again each time one of the processes being stopped has gone: on a slow machine it can miss how a process was started. It counts only for orphans, processes whose own parent has exited, because `open` hands the variable to the apps it opens. macOS hides the environment of Apple's own programs, so it cannot be the only way in.
 - **Alive means the agent's process is alive.** The ledger has its pid, unique id and start time. There is no heartbeat, so a Mac that was asleep cannot make a session look dead.
 - **A restart** is recognised by the kernel's boot id. Nothing from before it is signalled.
 - **If the watcher cannot start,** the agent runs without it and the person is told.
@@ -284,7 +284,9 @@ How it works, where that differs from the spec:
 
 Measured on an Apple Silicon Mac: starting takes 9 ms longer, the watcher uses 1.5 MB and no measurable CPU while idle, and 0.45 s of CPU for 2,000 commands.
 
-Open: a real agent session, the name (D1), Linux, and a timer for the sweep.
+The name (D1) was chosen on 2026-12-26: `agentscope` became `sweepup`, because a well-known agent framework has the old name.
+
+Open: a real agent session, Linux, and a timer for `clean`.
 
 ## 6. M0 items still open
 
@@ -296,8 +298,8 @@ Open: a real agent session, the name (D1), Linux, and a timer for the sweep.
 | Commit signing and inherited `GIT_*` variables | Done: two tests | — |
 | Git LFS | Install git-lfs; snapshot a large tracked file; run `git lfs prune`; restore | README limits |
 | macOS privacy prompt | Not needed while the timer stays out of the protected folders. To go into them: a timer run against a repository under `~/Documents` with an unsigned build | — |
-| Name availability (decision D1) | `cargo search`, `brew search`, a domain lookup for each candidate | Any public release |
-| Linux | Run the experiment suite in a container; systemd tests in CI | agentscope |
+| Name availability (decision D1) | Looked up on 2026-12-26: `sweepup`, `wt-guard` and `mcp-tether` are free on crates.io and in Homebrew. Other small projects on GitHub are called wt-guard and mcp-tether. Not looked up: domains, trademarks | Any public release |
+| Linux | Run the experiment suite in a container; systemd tests in CI | sweepup |
 
 ## 7. Risks to watch
 

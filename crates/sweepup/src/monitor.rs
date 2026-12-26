@@ -254,7 +254,7 @@ mod tests {
     #[test]
     fn an_order_survives_the_command_line() {
         let order = Order {
-            session: "as_X".into(),
+            session: "su_X".into(),
             pid: 7,
             id: 1 << 40,
             grace: Duration::from_millis(1500),

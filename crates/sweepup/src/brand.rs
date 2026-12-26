@@ -1,32 +1,32 @@
-//! Every string that contains the tool's name, or that other tools may come to rely on. The
-//! name is a working name (docs/analysis.md, 4.4); to change it, edit this file and `Cargo.toml`.
+//! Every string that contains the tool's name, or that other tools may come to rely on.
 
-pub const NAME: &str = "agentscope";
+pub const NAME: &str = "sweepup";
 
-pub const VERSION: &str = concat!("agentscope ", env!("CARGO_PKG_VERSION"));
+pub const VERSION: &str = concat!("sweepup ", env!("CARGO_PKG_VERSION"));
 
 /// Tells the agent, and everything it starts, which session it is in.
-pub const SESSION_VAR: &str = "AGENTSCOPE_SESSION";
+/// wt-guard notes it in its snapshots, so the name is in the code that both share.
+pub use agent_session::SESSION_VAR;
 
 /// What session ids start with.
-pub const ID_PREFIX: &str = "as_";
+pub const ID_PREFIX: &str = "su_";
 
 pub const USAGE: &str = "\
-agentscope: stops what a coding agent leaves running
+sweepup: stops what a coding agent leaves running
 
 usage:
-  agentscope run [--keep NAME]... [--grace TIME] -- AGENT [ARGS...]
-      Run AGENT as if agentscope were not there. When it exits, crashes or is killed, stop
+  sweepup run [--keep NAME]... [--grace TIME] -- AGENT [ARGS...]
+      Run AGENT as if sweepup were not there. When it exits, crashes or is killed, stop
       every process it started that is still running.
-  agentscope ps [--all] [--json]
+  sweepup ps [--all] [--json]
       List running sessions with their processes and memory. --all adds the ones that ended.
-  agentscope show ID
+  sweepup show ID
       List the processes of one session, or what was stopped when it ended.
-  agentscope stop ID
+  sweepup stop ID
       End a session now: the agent and everything it started.
-  agentscope sweep [--dry-run]
+  sweepup clean [--dry-run]
       Clean up after sessions whose agent and watcher are both gone. `run` does this too.
-  agentscope --version | --help
+  sweepup --version | --help
 
 options:
   --keep NAME    Leave processes with this name running, and what they started. For example

@@ -1,8 +1,8 @@
-//! Command line for agentscope.
+//! Command line for sweepup.
 
-use agentscope::brand;
 use std::ffi::OsString;
 use std::process::ExitCode;
+use sweepup::brand;
 
 fn main() -> ExitCode {
     let args: Vec<OsString> = std::env::args_os().skip(1).collect();
@@ -37,13 +37,13 @@ fn on_this_system(args: &[OsString]) -> ExitCode {
 
 #[cfg(target_os = "macos")]
 mod macos {
-    use agentscope::ledger::{self, Ledger};
-    use agentscope::monitor::{self, Order};
-    use agentscope::platform;
-    use agentscope::{brand, launch, sweep};
     use serde_json::{Value, json};
     use std::ffi::OsString;
     use std::time::Duration;
+    use sweepup::ledger::{self, Ledger};
+    use sweepup::monitor::{self, Order};
+    use sweepup::platform;
+    use sweepup::{brand, launch, sweep};
 
     #[derive(Debug)]
     pub enum Failure {
@@ -85,7 +85,7 @@ mod macos {
                 show(&ledger);
                 Ok(0)
             }
-            Some("sweep") => {
+            Some("clean") => {
                 let (flags, _) = options(rest, &["--dry-run"], 0)?;
                 let done = sweep::sweep(flags[0])?;
                 if done.is_empty() {
@@ -95,7 +95,7 @@ mod macos {
                     show(ledger);
                 }
                 if flags[0] && !done.is_empty() {
-                    println!("nothing was changed; `{} sweep` does it", brand::NAME);
+                    println!("nothing was changed; `{} clean` does it", brand::NAME);
                 }
                 Ok(0)
             }

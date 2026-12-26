@@ -319,7 +319,7 @@ pub fn snapshot(wt: &Worktree, opts: &Options) -> Result<Outcome> {
     }
     trailer("Trigger", &opts.trigger);
     let session = opts.session.clone().or_else(|| {
-        std::env::var_os("AGENTSCOPE_SESSION").map(|s| s.to_string_lossy().into_owned())
+        std::env::var_os(agent_session::SESSION_VAR).map(|s| s.to_string_lossy().into_owned())
     });
     if let Some(session) = &session {
         trailer("Session", session);

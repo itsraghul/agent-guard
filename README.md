@@ -5,7 +5,7 @@
 Working name for a repository that holds two small tools for people who run coding agents in git worktrees.
 
 - **wt-guard**: worktree insurance. It snapshots an agent worktree to refs that survive deletion of the worktree, and restores one in a single command. It deletes nothing except its own old snapshots, and those only when you run `wt-guard gc` or turn on the timer.
-- **agentscope** (name will change): session containment. It records every process an agent session starts, and stops the ones still running when the session ends or dies. macOS only so far.
+- **sweepup**: session containment. It records every process an agent session starts, and stops the ones still running when the session ends or dies. macOS only so far.
 
 ## Status
 
@@ -18,7 +18,7 @@ Not released, and not ready to rely on yet.
 | Automatic snapshots from Claude Code | Works through `wt-guard hook claude`; tried with a real session on macOS only. `wt-guard init` adds the settings |
 | A snapshot every 10 minutes | Works through `wt-guard timer on`; run by the real scheduler on macOS only. The Linux version has been checked by systemd's own file checker, not run by it |
 | Cleanup of old snapshots | Works through `wt-guard gc`. The timer runs it once a day for every repository it knows |
-| agentscope `run`, `ps`, `show`, `stop`, `sweep` | Work on macOS, with 29 tests, 19 of them against real processes. Not yet used with a real agent. On Linux it only says that it does not work there |
+| sweepup `run`, `ps`, `show`, `stop`, `clean` | Work on macOS, with 29 tests, 19 of them against real processes. Not yet used with a real agent. On Linux it only says that it does not work there |
 
 [docs/plan.md](docs/plan.md) section 3.1 has the detail.
 
@@ -172,29 +172,29 @@ Each of these is named in the output of `snap` and in `show`, never dropped quie
 
 A snapshot taken in the middle of a conflicted merge keeps the files with their conflict markers and keeps the other side's commits reachable, but restore does not put the merge itself back in progress. Submodule contents are not saved, only the commit each submodule was at.
 
-## Using agentscope today
+## Using sweepup today
 
-Agents leave things running: dev servers, file watchers, helpers that detached themselves. Start the agent through agentscope and they are stopped when the agent is gone, however it ended.
+Agents leave things running: dev servers, file watchers, helpers that detached themselves. Start the agent through sweepup and they are stopped when the agent is gone, however it ended.
 
 ```bash
-cargo install --locked --git https://github.com/itsraghul/agent-guard agentscope
+cargo install --locked --git https://github.com/itsraghul/agent-guard sweepup
 ```
 
 ```bash
-agentscope run -- claude
+sweepup run -- claude
 ```
 
 The agent runs exactly as before: same terminal, same Ctrl-C and Ctrl-Z, same exit code. A small watcher outside the terminal follows what it starts. When the agent exits, crashes, is killed or its window is closed, what is left gets 2 seconds to exit by itself (`--grace`), then SIGTERM, then SIGKILL 5 seconds later.
 
 | Command | What it does |
 |---|---|
-| `agentscope run --keep postgres -- claude` | Leaves programs with that name running, and what they started |
-| `agentscope ps` | Lists running sessions with their processes and memory |
-| `agentscope show ID` | Shows one session, or what was stopped when it ended |
-| `agentscope stop ID` | Ends a session now, the agent included |
-| `agentscope sweep` | Cleans up when the watcher was killed too. Every `run` also does this |
+| `sweepup run --keep postgres -- claude` | Leaves programs with that name running, and what they started |
+| `sweepup ps` | Lists running sessions with their processes and memory |
+| `sweepup show ID` | Shows one session, or what was stopped when it ended |
+| `sweepup stop ID` | Ends a session now, the agent included |
+| `sweepup clean` | Cleans up when the watcher was killed too. Every `run` also does this |
 
-**A dev server you want to outlive the session is stopped as well.** Name it with `--keep`, or start it in another terminal. The name is the program's, as `agentscope show` prints it: a server started with `npm run dev` is `node`.
+**A dev server you want to outlive the session is stopped as well.** Name it with `--keep`, or start it in another terminal. The name is the program's, as `sweepup show` prints it: a server started with `npm run dev` is `node`.
 
 What it does not stop:
 
@@ -202,7 +202,7 @@ What it does not stop:
 - Processes of another user, such as those started with `sudo`. They are reported.
 - A process that detached and turned into another program before the watcher saw it. That takes well under a millisecond, and is caught at the end unless it became one of Apple's own programs.
 
-It never picks a process by name, and checks before every signal that the pid still belongs to the same process. A browser or other app that the agent opened stays open. One exception: if the agent asks a running editor for a new window and the editor hands on its environment, a background job left behind by a closed terminal in that window is stopped too. Records are in `~/.local/state/agentscope`, hold program names but no arguments, and are removed after 30 days.
+It never picks a process by name, and checks before every signal that the pid still belongs to the same process. A browser or other app that the agent opened stays open. One exception: if the agent asks a running editor for a new window and the editor hands on its environment, a background job left behind by a closed terminal in that window is stopped too. Records are in `~/.local/state/sweepup`, hold program names but no arguments, and are removed after 30 days.
 
 ## Where things are
 
@@ -215,12 +215,12 @@ It never picks a process by name, and checks before every signal that the pid st
 | [experiments/m0](experiments/m0) | The experiments behind the analysis, runnable, with recorded results |
 | [experiments/bench](experiments/bench) | Snapshot latency on a generated 50,000-file repository |
 | `crates/wt-guard` | The wt-guard binary and its tests |
-| `crates/agentscope` | The agentscope binary and its tests |
+| `crates/sweepup` | The sweepup binary and its tests |
 | `crates/session` | Code both share: where state is kept, and UTC time |
 
 ## Build and check
 
-Needs Rust 1.89 or newer and git. The external crates are `serde_json` and, for agentscope, `libc`.
+Needs Rust 1.89 or newer and git. The external crates are `serde_json` and, for sweepup, `libc`.
 
 ```bash
 cargo test

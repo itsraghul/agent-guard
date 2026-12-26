@@ -1,6 +1,5 @@
 [package]
-# Working name. It collides with an existing project; see docs/analysis.md, decision D1.
-name = "agentscope"
+name = "sweepup"
 description = "Session containment: record and tear down what an agent session starts"
 version.workspace = true
 edition.workspace = true

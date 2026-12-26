@@ -1,10 +1,14 @@
-//! Shared pieces for `wt-guard` and `agentscope`.
+//! Shared pieces for `wt-guard` and `sweepup`.
 //!
-//! State paths and UTC time.
+//! State paths, the session variable and UTC time.
 
 use std::env;
 use std::ffi::OsString;
 use std::path::PathBuf;
+
+/// Set by `sweepup` for the agent and all it starts: the id of the session. `wt-guard` notes it
+/// in the snapshots it takes there.
+pub const SESSION_VAR: &str = "SWEEPUP_SESSION";
 
 /// Where a tool keeps its state: `${XDG_STATE_HOME:-~/.local/state}/<tool>`.
 ///

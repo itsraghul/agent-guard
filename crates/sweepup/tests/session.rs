@@ -2,7 +2,6 @@
 //! running afterwards. The tests signal only what they started.
 #![cfg(target_os = "macos")]
 
-use agentscope::platform::{self, Pid};
 use serde_json::Value;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -11,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
+use sweepup::platform::{self, Pid};
 
 static NEXT: AtomicU32 = AtomicU32::new(0);
 
@@ -23,7 +23,7 @@ struct Bench {
 impl Bench {
     fn new() -> Bench {
         let n = NEXT.fetch_add(1, Ordering::SeqCst);
-        let dir = std::env::temp_dir().join(format!("as-test-{}-{n}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("su-test-{}-{n}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         Bench {
             dir: dir.canonicalize().unwrap(),
@@ -35,11 +35,11 @@ impl Bench {
     }
 
     fn tool(&self, args: &[&str]) -> Command {
-        let mut cmd = Command::new(env!("CARGO_BIN_EXE_agentscope"));
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_sweepup"));
         cmd.args(args)
             .current_dir(&self.dir)
             .env("XDG_STATE_HOME", self.dir.join("state"))
-            .env_remove("AGENTSCOPE_SESSION");
+            .env_remove("SWEEPUP_SESSION");
         cmd
     }
 
@@ -76,7 +76,7 @@ impl Bench {
     }
 
     fn ledger_file(&self) -> PathBuf {
-        let dir = self.dir.join("state/agentscope/sessions");
+        let dir = self.dir.join("state/sweepup/sessions");
         let mut files: Vec<PathBuf> = fs::read_dir(dir)
             .unwrap()
             .map(|e| e.unwrap().path())
@@ -93,10 +93,7 @@ impl Bench {
     /// What the environment of everything in the session has in it.
     fn mark(&self) -> String {
         let ledger = self.ledger();
-        format!(
-            "AGENTSCOPE_SESSION={}",
-            ledger["session_id"].as_str().unwrap()
-        )
+        format!("SWEEPUP_SESSION={}", ledger["session_id"].as_str().unwrap())
     }
 
     fn ended(&self) -> Value {
@@ -129,9 +126,7 @@ fn leaker() -> &'static str {
     static PATH: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     PATH.get_or_init(|| {
         let deps = std::env::current_exe().unwrap();
-        let target = Path::new(env!("CARGO_BIN_EXE_agentscope"))
-            .parent()
-            .unwrap();
+        let target = Path::new(env!("CARGO_BIN_EXE_sweepup")).parent().unwrap();
         let path = target.join("examples/leaker");
         assert!(path.exists(), "{} ({})", path.display(), deps.display());
         path.to_str().unwrap().to_string()
@@ -274,7 +269,7 @@ fn a_sweep_finds_a_process_by_the_session_it_was_started_in() {
         ledger["processes"] = Value::Array(Vec::new());
         fs::write(b.ledger_file(), ledger.to_string()).unwrap();
 
-        let out = b.ok(&["sweep"]);
+        let out = b.ok(&["clean"]);
         assert!(!alive(a) && out.contains("stopped leaker"), "{out}");
     }
 }
@@ -291,7 +286,7 @@ fn an_app_the_agent_opened_is_left_alone() {
     assert!(copied.unwrap().success());
     let plist = r#"<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict>
         <key>CFBundleExecutable</key><string>opened</string>
-        <key>CFBundleIdentifier</key><string>invalid.agentscope.opened</string>
+        <key>CFBundleIdentifier</key><string>invalid.sweepup.opened</string>
         <key>CFBundlePackageType</key><string>APPL</string>
         <key>LSUIElement</key><true/></dict></plist>"#;
     fs::write(format!("{contents}/Info.plist"), plist).unwrap();
@@ -379,7 +374,7 @@ fn the_watcher_does_not_follow_a_stranger() {
     let b = Bench::new();
     let decoy = Decoy::new();
     let pid = decoy.0.id().to_string();
-    let order = ["__watch", "0", "as_X", &pid, "1", "0", "agent", "/"];
+    let order = ["__watch", "0", "su_X", &pid, "1", "0", "agent", "/"];
     let out = b.tool(&order).output().unwrap();
     let said = String::from_utf8(out.stdout).unwrap();
     assert_eq!(said, "the agent's process is gone\n");
@@ -403,7 +398,7 @@ fn a_sweep_finds_what_an_agent_that_is_gone_had_started() {
     ledger["processes"] = Value::Array(Vec::new());
     fs::write(b.ledger_file(), ledger.to_string()).unwrap();
 
-    let out = b.ok(&["sweep"]);
+    let out = b.ok(&["clean"]);
     assert!(!alive(s) && out.contains("stopped sleep"), "{out}");
 }
 
@@ -445,13 +440,13 @@ fn a_sweep_cleans_up_when_the_watcher_was_killed_too() {
     );
 
     // While either of them lives, a sweep leaves the session alone.
-    assert_eq!(b.ok(&["sweep"]), "nothing to clean up\n");
+    assert_eq!(b.ok(&["clean"]), "nothing to clean up\n");
     kill(number(&b.ledger()["monitor"]["pid"]));
     until(
         || b.ok(&["ps"]).contains("NOT WATCHED"),
         "the watcher to be gone",
     );
-    assert_eq!(b.ok(&["sweep"]), "nothing to clean up\n");
+    assert_eq!(b.ok(&["clean"]), "nothing to clean up\n");
     child.kill().unwrap();
     child.wait().unwrap();
     assert!(b.ok(&["ps"]).contains("AGENT GONE"));
@@ -463,14 +458,14 @@ fn a_sweep_cleans_up_when_the_watcher_was_killed_too() {
     // A copy of the record is not a second session.
     let file = b.ledger_file();
     fs::copy(&file, file.with_file_name("copy.json")).unwrap();
-    let dry = b.ok(&["sweep", "--dry-run"]);
+    let dry = b.ok(&["clean", "--dry-run"]);
     assert!(dry.contains("nothing was changed"), "{dry}");
     assert_eq!(dry.matches("AGENT GONE").count(), 1, "{dry}");
     assert!(alive(a) && alive(first) && alive(late));
-    let out = b.ok(&["sweep"]);
+    let out = b.ok(&["clean"]);
     assert!(out.contains("agent and watcher were gone"), "{out}");
     assert!(!alive(a) && !alive(first) && !alive(late), "{out}");
-    assert_eq!(b.ok(&["sweep"]), "nothing to clean up\n");
+    assert_eq!(b.ok(&["clean"]), "nothing to clean up\n");
     decoy.unharmed();
 }
 
@@ -519,7 +514,7 @@ fn a_ledger_from_before_a_restart_signals_nobody() {
     ledger["boot_session"] = "another".into();
     fs::write(&file, ledger.to_string()).unwrap();
 
-    assert!(b.ok(&["sweep"]).contains("the machine was restarted"));
+    assert!(b.ok(&["clean"]).contains("the machine was restarted"));
     assert!(alive(a));
 }
 
@@ -635,7 +630,7 @@ fn sessions_can_be_nested() {
     let mut cmd = b.tool(&["run", "--grace", "0s", "--", "/bin/sh", "-c"]);
     let inner = format!(
         "'{}' run --grace 0s -- '{}' detach '{}' pid '{}' linger & sleep 50",
-        env!("CARGO_BIN_EXE_agentscope"),
+        env!("CARGO_BIN_EXE_sweepup"),
         leaker(),
         b.path("a"),
         b.path("inner"),

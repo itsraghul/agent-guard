@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/session", "crates/wt-guard", "crates/agentscope"]
+members = ["crates/session", "crates/wt-guard", "crates/sweepup"]
 
 [workspace.package]
 version = "0.0.0"

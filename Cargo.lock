@@ -7,15 +7,6 @@ name = "agent-session"
 version = "0.0.0"
 
 [[package]]
-name = "agentscope"
-version = "0.0.0"
-dependencies = [
- "agent-session",
- "libc",
- "serde_json",
-]
-
-[[package]]
 name = "itoa"
 version = "1.0.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -91,6 +82,15 @@ dependencies = [
  "serde",
  "serde_core",
  "zmij",
+]
+
+[[package]]
+name = "sweepup"
+version = "0.0.0"
+dependencies = [
+ "agent-session",
+ "libc",
+ "serde_json",
 ]
 
 [[package]]

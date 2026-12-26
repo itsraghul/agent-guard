@@ -1,4 +1,4 @@
-//! agentscope (working name): stops what a coding agent leaves running.
+//! sweepup: stops what a coding agent leaves running.
 //!
 //! `run` starts a watcher and then becomes the agent, so the terminal, signals and the exit code
 //! are the agent's own. The watcher is outside the agent's session. It records every process

@@ -118,6 +118,14 @@ fn snapshot_captures_tracked_changes_staged_state_and_untracked_files() {
             "missing '{expected}' in:\n{message}"
         );
     }
+    assert!(!message.contains("\nSession: "), "{message}");
+
+    // Taken inside a sweepup session, it says which one.
+    let mut cmd = sb.wtg_cmd(&r);
+    let out = run(cmd.args(["snap", "--force"]).env("SWEEPUP_SESSION", "su_1"));
+    assert!(out.ok, "{}", out.stderr);
+    let all = ["for-each-ref", "--format=%(contents)", "refs/agent-backup"];
+    assert!(sb.git(&r, &all).contains("\nSession: su_1\n"));
 }
 
 // E9a: the bug in the spec's `cp index`.

@@ -1,6 +1,6 @@
 [package]
 name = "agent-session"
-description = "Shared pieces for wt-guard and agentscope: session ids, state paths, agent hook payloads"
+description = "Shared pieces for wt-guard and sweepup: session ids, state paths, agent hook payloads"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
