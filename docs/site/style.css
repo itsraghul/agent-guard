@@ -1,4 +1,4 @@
-/* Both pages of the docs. One column with one left edge, and a list of sections beside it.
+/* All pages of the docs. One column with one left edge, and a list of sections beside it.
    Colour carries meaning only: green for saved or restored, red for gone. */
 :root {
   color-scheme: light dark;

@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>sweepup: stop what a coding agent leaves running</title>
+<meta name="description" content="Start your coding agent through sweepup, and the dev servers, watchers and helpers it leaves behind are stopped when it ends. Install it, keep what you need, and see what it can't stop.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;600&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="page">
+<nav aria-label="Docs">
+<a class="brand" href="sweepup.html">sweepup</a>
+<a href="#install">Install</a>
+<a href="#use">Use it</a>
+<a href="#keep">Keep a program</a>
+<a href="#commands">Commands</a>
+<a href="#how">How it works</a>
+<a href="#limits">Limits</a>
+<a href="#remove">Uninstall</a>
+<div class="pages"><a href="../">All tools</a><a href="https://github.com/itsraghul/agent-guard">GitHub</a></div>
+</nav>
+
+<main>
+<header>
+<h1>Stop what a coding agent leaves running</h1>
+<p class="lead">Agents start dev servers, file watchers and helpers, and often leave them behind. Start the agent through sweepup, and they are stopped when it exits, crashes or is killed.</p>
+<pre data-plain>$ sweepup run -- claude
+
+# the agent starts a dev server in the background, and you quit
+
+$ sweepup ps --all
+ID        AGENT   STARTED  PROCESSES  MEMORY  STATE  DIRECTORY
+NW2BMH4Y  claude  8 s ago  0          0 KB    ended  /work/shop
+
+$ sweepup show NW2BMH4Y
+su_01MART6NHFV1YWSV18NW2BMH4Y  claude in /work/shop: ended
+  ended 2026-12-26T09:16:47Z: the agent exited
+  <span class="back">stopped node (32978) with SIGTERM</span></pre>
+<p class="soft">Early version for macOS, not released. The tests run it against real processes, but it hasn't been used with a real agent yet. On Linux it only says that it does not work there.</p>
+</header>
+
+<section id="install">
+<h2>Install</h2>
+<p>You need a Mac, git and Rust 1.89 or newer. Cargo builds it on your machine and puts it in <code>~/.cargo/bin</code>. Run the same command again to update.</p>
+<pre>cargo install --locked --git https://github.com/itsraghul/agent-guard sweepup</pre>
+</section>
+
+<section id="use">
+<h2>Use it</h2>
+<p>Put <code>sweepup run --</code> in front of the command that starts your agent. Any agent you start from a terminal works, with its own options after the name.</p>
+<pre>sweepup run -- claude</pre>
+<p>The agent runs exactly as before: same terminal, same Ctrl-C and Ctrl-Z, same exit code. When it is gone, sweepup says nothing. <code>sweepup ps --all</code> lists the session, and <code>sweepup show ID</code> tells you what was stopped.</p>
+<details>
+<summary>Do it every time</summary>
+<p>Add this line to <code>~/.zshrc</code> and open a new terminal. <code>claude</code> then always starts through sweepup, and <code>command claude</code> starts it without.</p>
+<pre>alias claude='sweepup run -- claude'</pre>
+</details>
+<details>
+<summary>Try it without an agent</summary>
+<p>This session starts a program that would run for 10 minutes, and ends at once. A few seconds later, the second command prints nothing, because the program is gone.</p>
+<pre>sweepup run -- sh -c 'sleep 600 &amp;'</pre>
+<pre>pgrep -fl 'sleep 600'</pre>
+</details>
+</section>
+
+<section id="keep">
+<h2>Keep a program running</h2>
+<p>A dev server you want to keep after the session is stopped as well, unless you name it. What it started stays too.</p>
+<pre>sweepup run --keep node -- claude</pre>
+<p>Use the name <code>sweepup show ID</code> prints. A server started with <code>npm run dev</code> is <code>node</code>. Give <code>--keep</code> more than once for more programs, or start the server yourself in another terminal.</p>
+</section>
+
+<section id="commands">
+<h2>Commands</h2>
+<table class="commands">
+<tbody>
+<tr><th scope="row"><code>sweepup run -- AGENT</code></th><td>Runs the agent, and stops what it left running when it is gone.</td></tr>
+<tr><th scope="row"><code>sweepup ps</code></th><td>Lists running sessions with their processes and memory. <code>--all</code> adds the ones that ended, <code>--json</code> is for scripts.</td></tr>
+<tr><th scope="row"><code>sweepup show ID</code></th><td>Shows the processes of a session, or what was stopped when it ended.</td></tr>
+<tr><th scope="row"><code>sweepup stop ID</code></th><td>Ends a session now, the agent included.</td></tr>
+<tr><th scope="row"><code>sweepup clean</code></th><td>Cleans up when sweepup's own watcher was killed too. Every <code>run</code> also does this. <code>--dry-run</code> only shows what it would stop.</td></tr>
+<tr><th scope="row"><code>run --keep NAME</code></th><td>Leaves programs with this name running, and what they started.</td></tr>
+<tr><th scope="row"><code>run --grace TIME</code></th><td>How long programs get to exit by themselves, such as <code>5s</code> or <code>500ms</code>. The default is 2 seconds.</td></tr>
+</tbody></table>
+<p>The last characters of an ID are enough, as <code>ps</code> prints them. <code>run</code> exits with the agent's own exit code. The others exit with 0 for success, 1 for failure and 2 for a wrong command line.</p>
+</section>
+
+<section id="how">
+<h2>How it works</h2>
+<p>A small watcher runs outside your terminal, so closing the window doesn't end it. macOS tells it about each process the agent starts, and each one those start.</p>
+<p>When the agent is gone, whatever is left goes in three steps:</p>
+<ol>
+<li>It has 2 seconds to exit by itself.</li>
+<li>It is asked to stop (SIGTERM).</li>
+<li>If it is still there 5 seconds later, it is forced to (SIGKILL).</li>
+</ol>
+<p>sweepup never picks a program by its name. It stops only what it can trace back to the agent, and checks again just before each signal that the process is still the same one.</p>
+<p>Records are in <code>~/.local/state/sweepup</code>. They hold program names, but not the options a program was started with, and are removed after 30 days.</p>
+</section>
+
+<section id="limits">
+<h2>What it can't stop</h2>
+<ul>
+<li><b>Agents you didn't start through it.</b> That includes desktop apps and editors. For their MCP servers there is <a href="sweepup-mcp.html">sweepup-mcp</a>.</li>
+<li><b>What another program started for the agent.</b> Docker containers, <code>launchctl</code> jobs and commands in a tmux that was already running stay. So does an app the agent opened, such as a browser for a login.</li>
+<li><b>Programs of another user,</b> such as anything started with <code>sudo</code>. <code>show</code> lists them.</li>
+<li><b>A rare kind of escape.</b> A program that detaches and turns into one of Apple's own programs in well under a millisecond can be missed.</li>
+</ul>
+<p>It can also stop one thing it shouldn't. If the agent asks a running editor for a new window, and you close a terminal in that window while a background job is still running there, the job can be stopped when the session ends.</p>
+</section>
+
+<section id="remove">
+<h2>Uninstall</h2>
+<p>End your sessions first, and take the alias out of <code>~/.zshrc</code> if you added it.</p>
+<pre>cargo uninstall sweepup</pre>
+<p>You can then delete the folder <code>~/.local/state/sweepup</code>. It holds only the records.</p>
+</section>
+
+<footer>MIT or Apache-2.0 licence. Related: <a href="./">wt-guard</a> brings back a deleted git worktree, and <a href="sweepup-mcp.html">sweepup-mcp</a> cleans up after a single MCP server.</footer>
+</main>
+</div>
+<script src="page.js"></script>
+</body>
+</html>

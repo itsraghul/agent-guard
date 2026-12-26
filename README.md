@@ -24,7 +24,7 @@ Not released, and not ready to rely on yet.
 
 ## Using wt-guard today
 
-The [docs page](https://itsraghul.github.io/agent-guard/) covers setup from start to finish. To install:
+The [wt-guard guide](https://itsraghul.github.io/agent-guard/site/) covers setup from start to finish. To install:
 
 ```bash
 cargo install --locked --git https://github.com/itsraghul/agent-guard wt-guard
@@ -174,7 +174,7 @@ A snapshot taken in the middle of a conflicted merge keeps the files with their 
 
 ## Using sweepup today
 
-Agents leave things running: dev servers, file watchers, helpers that detached themselves. Start the agent through sweepup and they are stopped when the agent is gone, however it ended.
+Agents leave things running: dev servers, file watchers, helpers that detached themselves. Start the agent through sweepup and they are stopped when the agent is gone, however it ended. The [sweepup guide](https://itsraghul.github.io/agent-guard/site/sweepup.html) has the same in more detail.
 
 ```bash
 cargo install --locked --git https://github.com/itsraghul/agent-guard sweepup
@@ -208,7 +208,7 @@ It never picks a process by name, and checks before every signal that the pid st
 
 | Path | What it is |
 |---|---|
-| [docs/site](docs/site) | The docs page: a user guide (`index.html`) and how it works (`how-it-works.html`). Open them in a browser |
+| [docs/index.html](docs/index.html), [docs/site](docs/site) | The [docs site](https://itsraghul.github.io/agent-guard/): a home page, a guide for each tool, and how wt-guard works |
 | [docs/spec/research-2026-12.md](docs/spec/research-2026-12.md) | The research and build spec the project started from, unedited |
 | [docs/analysis.md](docs/analysis.md) | What testing confirmed, what had to change in the spec, and the open decisions |
 | [docs/plan.md](docs/plan.md) | The snapshot algorithm as built, work packages, status and measurements |

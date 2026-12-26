@@ -1,7 +1,65 @@
 <!DOCTYPE html>
 <html lang="en">
+<head>
 <meta charset="utf-8">
-<title>wt-guard docs</title>
-<meta http-equiv="refresh" content="0; url=site/">
-<p><a href="site/">wt-guard docs</a></p>
+<title>agent-guard: three small tools for coding agents</title>
+<meta name="description" content="wt-guard brings back a deleted git worktree. sweepup stops what a coding agent leaves running, and sweepup-mcp does that for a single MCP server.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;600&display=swap">
+<link rel="stylesheet" href="site/style.css">
+</head>
+<body>
+<div class="page">
+<nav aria-label="Docs">
+<a class="brand" href="./">agent-guard</a>
+<a href="site/">wt-guard</a>
+<a href="site/sweepup.html">sweepup</a>
+<a href="site/sweepup-mcp.html">sweepup-mcp</a>
+<div class="pages"><a href="https://github.com/itsraghul/agent-guard">GitHub</a></div>
+</nav>
+
+<main>
+<header>
+<h1>For when a coding agent deletes too much, or leaves too much running</h1>
+<p class="lead">Three small command-line tools. Each works without the others, runs only on your machine, and sends nothing anywhere.</p>
+</header>
+
+<section>
+<h2>wt-guard</h2>
+<p>The agent deleted a git worktree, and your uncommitted work with it. wt-guard had saved it, and one command brings it back.</p>
+<pre data-plain>$ wt-guard restore s_93e875e --to ../fix-cart
+<span class="back">restored s_93e875e to /work/fix-cart (branch wt-restored/fix-cart)</span></pre>
+<p class="soft">macOS and Linux. <a href="site/">wt-guard guide</a></p>
+</section>
+
+<section>
+<h2>sweepup</h2>
+<p>You closed the agent, but its dev server is still running. Start the agent through sweepup, and what it leaves running is stopped when it ends.</p>
+<pre data-plain>$ sweepup run -- claude</pre>
+<p class="soft">macOS only. <a href="site/sweepup.html">sweepup guide</a></p>
+</section>
+
+<section>
+<h2>sweepup-mcp</h2>
+<p>An MCP server outlived the app that started it, and so did its browser. Put sweepup-mcp in front of the server's command, and they go when the app does.</p>
+<pre data-plain>$ sweepup-mcp -- npx @playwright/mcp@latest</pre>
+<p class="soft">macOS only. <a href="site/sweepup-mcp.html">sweepup-mcp guide</a></p>
+</section>
+
+<section>
+<h2>Which ones do you need?</h2>
+<ul>
+<li><b>You run agents in git worktrees:</b> wt-guard.</li>
+<li><b>You start an agent from the terminal:</b> sweepup. It covers the agent's MCP servers too, so you don't need sweepup-mcp there.</li>
+<li><b>Your agent is a desktop app or an editor:</b> sweepup-mcp, for each MCP server that leaves things behind. sweepup can't follow an agent it didn't start.</li>
+</ul>
+<p>wt-guard and sweepup work together: sweepup never stops a snapshot that is being taken, and each snapshot notes the session it was taken in.</p>
+<p class="soft">All three are early versions and not released. You build them with Rust.</p>
+</section>
+
+<footer>MIT or Apache-2.0 licence.</footer>
+</main>
+</div>
+<script src="site/page.js"></script>
+</body>
 </html>

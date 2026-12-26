@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>sweepup-mcp: leave nothing behind when an MCP client quits</title>
+<meta name="description" content="Put sweepup-mcp in front of an MCP server's command, and the server, its browsers and its helpers are stopped when the client goes away. Install it, add it to your config, and check that it works.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;600&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="page">
+<nav aria-label="Docs">
+<a class="brand" href="sweepup-mcp.html">sweepup-mcp</a>
+<a href="#install">Install</a>
+<a href="#config">Add it to a server</a>
+<a href="#check">Check it</a>
+<a href="#when">When it stops things</a>
+<a href="#limits">Limits</a>
+<a href="#remove">Uninstall</a>
+<div class="pages"><a href="../">All tools</a><a href="https://github.com/itsraghul/sweepup-mcp">GitHub</a></div>
+</nav>
+
+<main>
+<header>
+<h1>Leave nothing behind when an MCP client quits</h1>
+<p class="lead">When an app such as Claude Code or Cursor crashes, its MCP servers can keep running, along with the browsers they opened. Put sweepup-mcp in front of a server's command, and they are stopped when the app is gone.</p>
+<pre data-plain>"playwright": {
+  "command": <span class="back">"/path/to/sweepup-mcp"</span>,
+  "args": [<span class="back">"--"</span>, "npx", "@playwright/mcp@latest"]
+}</pre>
+<p class="soft">Early version for macOS, not released. It was tried with Claude Code and the Playwright and Chrome DevTools servers. Current versions of those two also cleaned up without it, so it helps most with servers that don't.</p>
+</header>
+
+<section id="install">
+<h2>Install</h2>
+<p>You need a Mac, git and Rust 1.89 or newer. Cargo builds it on your machine and puts it in <code>~/.cargo/bin</code>. Run the same command again to update.</p>
+<pre>cargo install --locked --git https://github.com/itsraghul/sweepup-mcp sweepup-mcp</pre>
+</section>
+
+<section id="config">
+<h2>Add it to a server</h2>
+<p>It is for servers your app starts with a command. Servers it reaches through a web address don't need it.</p>
+<h3>Claude Code</h3>
+<p>This adds Playwright's server for the current project. Everything after the second <code>--</code> is the server's own command.</p>
+<pre>claude mcp add playwright -- "$(command -v sweepup-mcp)" -- npx @playwright/mcp@latest</pre>
+<p>If you already have the server, remove it first with <code>claude mcp remove playwright</code>. Then start a new session.</p>
+<h3>Cursor, or a config file</h3>
+<p>Make sweepup-mcp the <code>command</code>, and move the server's command behind <code>--</code>. Use the full path, because an app may not find it otherwise. <code>command -v sweepup-mcp</code> prints it. Claude Code reads this from <code>.mcp.json</code> and Cursor from <code>mcp.json</code>.</p>
+<pre>{
+  "mcpServers": {
+    "playwright": {
+      "command": "/path/to/sweepup-mcp",
+      "args": ["--", "npx", "@playwright/mcp@latest"]
+    }
+  }
+}</pre>
+</section>
+
+<section id="check">
+<h2>Check that it works</h2>
+<p>This plays a client that hangs up at once, and a server that leaves a program behind:</p>
+<pre>true | sweepup-mcp -- sh -c 'sleep 600 &amp; cat'</pre>
+<p>It should say that it stopped the program. The number will differ.</p>
+<pre data-plain>sweepup-mcp: the client closed stdin, stopping
+<span class="back">sweepup-mcp: sending SIGTERM: sleep (13310)</span></pre>
+<p>In Claude Code, <code>/mcp</code> should show the server as connected, as it did before. sweepup-mcp hands the connection straight to the server and never reads it, so it can't slow down or change a message.</p>
+</section>
+
+<section id="when">
+<h2>When it stops things</h2>
+<table>
+<thead><tr><th scope="col">What happens</th><th scope="col">What follows</th></tr></thead>
+<tbody>
+<tr><th scope="row">The app quits or crashes</th><td>The server has 3 seconds to exit by itself. Then it is asked to stop, and forced to 2 seconds later.</td></tr>
+<tr><th scope="row">The app tells it to stop</th><td>Everything is asked to stop at once, and forced to 0.3 seconds later, because apps don't wait long.</td></tr>
+<tr><th scope="row">The server exits by itself</th><td>What it left running has a quarter of a second to follow. Then it is asked to stop, and forced to 2 seconds later.</td></tr>
+</tbody></table>
+<p>If a server needs longer to finish, put <code>--grace</code> and a time before the <code>--</code>. In a config file, that is:</p>
+<pre>"args": ["--grace", "10s", "--", "npx", "@playwright/mcp@latest"]</pre>
+<p>It never picks a program by its name. It stops only what it can trace back to the server.</p>
+</section>
+
+<section id="limits">
+<h2>What it can't stop</h2>
+<ul>
+<li><b>Anything, if it is force-killed itself.</b> Then nobody is left to clean up.</li>
+<li><b>What another program started for the server.</b> Docker containers, <code>launchctl</code> jobs and apps opened with <code>open</code> stay.</li>
+<li><b>Programs of another user,</b> such as anything started with <code>sudo</code>. It names them and leaves them.</li>
+<li><b>Servers an app has forgotten.</b> While the app is running and the connection is open, nothing looks wrong.</li>
+<li><b>A rare kind of escape.</b> On an overloaded machine, a program that detaches and turns into one of Apple's own programs in a fraction of a millisecond can be missed.</li>
+</ul>
+<p>A server that leaves something running on purpose, such as a build daemon to use again, loses it. Don't put sweepup-mcp in front of that one.</p>
+<p>The <a href="https://github.com/itsraghul/sweepup-mcp#what-it-cannot-catch">README</a> has the full list, with the measurements and tests behind it.</p>
+</section>
+
+<section id="remove">
+<h2>Uninstall</h2>
+<p>First change each server's config back to its own command. With sweepup-mcp gone, those servers would no longer start.</p>
+<pre>cargo uninstall sweepup-mcp</pre>
+</section>
+
+<footer>MIT or Apache-2.0 licence. Related: <a href="sweepup.html">sweepup</a> does this for everything an agent starts, and <a href="./">wt-guard</a> brings back a deleted git worktree.</footer>
+</main>
+</div>
+<script src="page.js"></script>
+</body>
+</html>
