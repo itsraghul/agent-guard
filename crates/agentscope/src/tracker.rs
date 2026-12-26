@@ -147,9 +147,13 @@ impl Tracker {
         }
     }
 
-    /// Adds processes that were started with `variable` in their environment. The backstop for a
-    /// process whose way back to the agent is lost: the session's id is random, so only what
-    /// descends from the agent can have it.
+    /// Adds orphans that were started with `variable` in their environment. The backstop for a
+    /// process whose way back to the agent is lost.
+    ///
+    /// The variable alone proves nothing. `open` hands the caller's environment to the app it
+    /// opens, so a browser opened for a login has it, and an editor may hand it to a new window.
+    /// Those have a parent that is still there, or were started by launchd itself. A process
+    /// that was missed has lost the one that started it.
     pub fn find_marked(&mut self, variable: &str, events: &Events) {
         for pid in platform::all_pids() {
             let Some(l) = platform::lineage(pid) else {
@@ -157,6 +161,7 @@ impl Tracker {
             };
             if !self.known.contains_key(&l.id)
                 && !self.ours.contains(&l.id)
+                && platform::is_orphan(pid)
                 && platform::has_variable(pid, variable)
             {
                 self.add(pid, l.id, l.parent_id, false, events);

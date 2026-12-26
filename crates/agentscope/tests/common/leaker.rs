@@ -4,6 +4,7 @@
 use std::ffi::CString;
 use std::fs;
 use std::io::{Read, Write};
+use std::os::unix::process::CommandExt;
 use std::process::Command;
 use std::sync::OnceLock;
 use std::time::Duration;
@@ -20,6 +21,17 @@ fn main() {
             "pid" => write_pid(&arg()),
             // Double fork and setsid: the grandchild ends up as a child of launchd.
             "detach" => detach(&arg(), linger),
+            // The same, then exec a program that is not Apple's, once launchd is the parent.
+            "detach-exec" => {
+                let file = arg();
+                detach(&format!("{file}.first"), || {
+                    while unsafe { libc::getppid() } != 1 {
+                        std::thread::sleep(Duration::from_millis(1));
+                    }
+                    let own = std::env::current_exe().unwrap();
+                    let _ = Command::new(own).args(["pid", &file, "linger"]).exec();
+                });
+            }
             "detach-stubborn" => detach(&arg(), || {
                 unsafe { libc::signal(libc::SIGTERM, libc::SIG_IGN) };
                 linger()

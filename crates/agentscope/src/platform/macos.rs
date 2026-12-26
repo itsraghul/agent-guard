@@ -19,7 +19,10 @@ struct UniqueIds {
     uuid: [u8; 16],
     id: u64,
     parent_id: u64,
-    versions: [i32; 2],
+    /// Which program run this is: changes with every fork and exec.
+    version: i32,
+    /// The version of the process that started this one, as it was then.
+    parent_version: i32,
     reserved: [u64; 2],
 }
 const PROC_PIDUNIQIDENTIFIERINFO: c_int = 17;
@@ -44,6 +47,19 @@ pub fn lineage(pid: Pid) -> Option<Lineage> {
         id: ids.id,
         parent_id: ids.parent_id,
     })
+}
+
+/// Whether launchd is the parent only because the real one has exited. False for what launchd
+/// started itself, which includes every app opened through `open` or the Finder.
+///
+/// The parent's unique id cannot tell: an exec after re-parenting replaces it with launchd's.
+/// The parent's version is kept.
+pub fn is_orphan(pid: Pid) -> bool {
+    let (mut own, mut launchd) = (UniqueIds::default(), UniqueIds::default());
+    process(pid).is_some_and(|p| p.parent == 1)
+        && pidinfo(pid, PROC_PIDUNIQIDENTIFIERINFO, &mut own)
+        && pidinfo(1, PROC_PIDUNIQIDENTIFIERINFO, &mut launchd)
+        && own.parent_version != launchd.version
 }
 
 /// The kernel keeps this many bytes of a program's name.

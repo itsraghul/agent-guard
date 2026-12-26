@@ -18,7 +18,7 @@ Not released, and not ready to rely on yet.
 | Automatic snapshots from Claude Code | Works through `wt-guard hook claude`; tried with a real session on macOS only. `wt-guard init` adds the settings |
 | A snapshot every 10 minutes | Works through `wt-guard timer on`; run by the real scheduler on macOS only. The Linux version has been checked by systemd's own file checker, not run by it |
 | Cleanup of old snapshots | Works through `wt-guard gc`. The timer runs it once a day for every repository it knows |
-| agentscope `run`, `ps`, `show`, `stop`, `sweep` | Work on macOS, with 27 tests, 17 of them against real processes. Not yet used with a real agent. On Linux it only says that it does not work there |
+| agentscope `run`, `ps`, `show`, `stop`, `sweep` | Work on macOS, with 29 tests, 19 of them against real processes. Not yet used with a real agent. On Linux it only says that it does not work there |
 
 [docs/plan.md](docs/plan.md) section 3.1 has the detail.
 
@@ -202,7 +202,7 @@ What it does not stop:
 - Processes of another user, such as those started with `sudo`. They are reported.
 - A process that detached and turned into another program before the watcher saw it. That takes well under a millisecond, and is caught at the end unless it became one of Apple's own programs.
 
-It never picks a process by name, and checks before every signal that the pid still belongs to the same process. Records are in `~/.local/state/agentscope`, hold program names but no arguments, and are removed after 30 days.
+It never picks a process by name, and checks before every signal that the pid still belongs to the same process. A browser or other app that the agent opened stays open. One exception: if the agent asks a running editor for a new window and the editor hands on its environment, a background job left behind by a closed terminal in that window is stopped too. Records are in `~/.local/state/agentscope`, hold program names but no arguments, and are removed after 30 days.
 
 ## Where things are
 

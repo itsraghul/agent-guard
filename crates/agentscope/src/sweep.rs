@@ -71,8 +71,8 @@ pub fn stop(mut ledger: Ledger) -> Result<Ledger, String> {
 }
 
 /// Stops what is left of a session, from the ledger. A process that was started after the last
-/// entry is found as well: the kernel remembers which recorded process started it, or it has
-/// the session's id in its environment.
+/// entry is found as well: the kernel remembers which recorded process started it, or it is
+/// an orphan with the session's id in its environment.
 fn clean(ledger: &mut Ledger, reason: &str) -> Result<(), String> {
     platform::check_support()?;
     let events = Events::new().map_err(|e| format!("cannot create an event queue: {e}"))?;

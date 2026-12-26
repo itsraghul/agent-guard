@@ -90,6 +90,15 @@ impl Bench {
         serde_json::from_slice(&fs::read(self.ledger_file()).unwrap()).unwrap()
     }
 
+    /// What the environment of everything in the session has in it.
+    fn mark(&self) -> String {
+        let ledger = self.ledger();
+        format!(
+            "AGENTSCOPE_SESSION={}",
+            ledger["session_id"].as_str().unwrap()
+        )
+    }
+
     fn ended(&self) -> Value {
         until(|| !self.ledger()["ended"].is_null(), "the session to end");
         self.ledger()["ended"].clone()
@@ -112,7 +121,7 @@ impl Drop for Bench {
 }
 
 fn is_helper(name: &str) -> bool {
-    ["leaker", "sleep", "wt-guard"].contains(&name) || name.starts_with("a-program-with")
+    ["leaker", "sleep", "wt-guard", "opened"].contains(&name) || name.starts_with("a-program-with")
 }
 
 fn leaker() -> &'static str {
@@ -151,6 +160,9 @@ fn until(mut condition: impl FnMut() -> bool, what: &str) {
 fn kill(pid: Pid) {
     assert!(pid > 1);
     assert_eq!(unsafe { libc::kill(pid, libc::SIGKILL) }, 0);
+    // A signal is only a request. On a busy machine the process is there a moment longer, and a
+    // sweep rightly leaves a session alone whose watcher is alive.
+    until(|| !alive(pid), "the killed process to be gone");
 }
 
 fn number(v: &Value) -> Pid {
@@ -250,18 +262,74 @@ fn everything_the_agent_leaves_is_stopped_and_nothing_else() {
 /// The other way round: who started it is long gone, and only its environment is left.
 #[test]
 fn a_sweep_finds_a_process_by_the_session_it_was_started_in() {
-    let b = Bench::new();
-    let mut child = b.run(&[], "detach @a pid @agent linger").spawn().unwrap();
-    let (a, _) = (b.pid("a"), b.pid("agent"));
-    kill(number(&b.ledger()["monitor"]["pid"]));
-    child.kill().unwrap();
-    child.wait().unwrap();
-    let mut ledger = b.ledger();
-    ledger["processes"] = Value::Array(Vec::new());
-    fs::write(b.ledger_file(), ledger.to_string()).unwrap();
+    for detach in ["detach", "detach-exec"] {
+        let b = Bench::new();
+        let actions = format!("{detach} @a pid @agent linger");
+        let mut child = b.run(&[], &actions).spawn().unwrap();
+        let (a, _) = (b.pid("a"), b.pid("agent"));
+        kill(number(&b.ledger()["monitor"]["pid"]));
+        child.kill().unwrap();
+        child.wait().unwrap();
+        let mut ledger = b.ledger();
+        ledger["processes"] = Value::Array(Vec::new());
+        fs::write(b.ledger_file(), ledger.to_string()).unwrap();
 
-    let out = b.ok(&["sweep"]);
-    assert!(!alive(a) && out.contains("stopped leaker"), "{out}");
+        let out = b.ok(&["sweep"]);
+        assert!(!alive(a) && out.contains("stopped leaker"), "{out}");
+    }
+}
+
+/// `open` hands its environment to the app, as when an agent opens the browser for a login. The
+/// app belongs to the person, not to the session.
+#[test]
+fn an_app_the_agent_opened_is_left_alone() {
+    let b = Bench::new();
+    let contents = b.path("Opened.app/Contents");
+    fs::create_dir_all(format!("{contents}/MacOS")).unwrap();
+    let program = format!("{contents}/MacOS/opened");
+    let copied = Command::new("cp").arg(leaker()).arg(program).status();
+    assert!(copied.unwrap().success());
+    let plist = r#"<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict>
+        <key>CFBundleExecutable</key><string>opened</string>
+        <key>CFBundleIdentifier</key><string>invalid.agentscope.opened</string>
+        <key>CFBundlePackageType</key><string>APPL</string>
+        <key>LSUIElement</key><true/></dict></plist>"#;
+    fs::write(format!("{contents}/Info.plist"), plist).unwrap();
+    let script = "/usr/bin/open -g -n Opened.app --args pid \"$PWD/app\" linger; exec sleep 50";
+    let mut cmd = b.tool(&["run", "--grace", "0s", "--", "/bin/sh", "-c", script]);
+    let mut agent = cmd.spawn().unwrap();
+    let app = b.pid("app");
+    assert_eq!(platform::process(app).unwrap().parent, 1);
+    assert!(platform::has_variable(app, &b.mark()));
+
+    agent.kill().unwrap();
+    agent.wait().unwrap();
+
+    let ended = b.ended();
+    assert!(alive(app), "the app was closed: {ended:#}");
+}
+
+/// An editor that was already running can pass on the environment of the command that asked it
+/// for a new window. That window is not the agent's.
+#[test]
+fn a_marked_process_of_a_running_program_is_left_alone() {
+    let b = Bench::new();
+    let mut agent = b.run(&[], "pid @agent linger").spawn().unwrap();
+    b.pid("agent");
+    let mark = b.mark();
+    let (name, value) = mark.split_once('=').unwrap();
+    let mut cmd = Command::new(leaker()); // we are the running program
+    cmd.args(b.actions("pid @window linger")).env(name, value);
+    let mut window = Decoy(cmd.spawn().unwrap());
+    b.pid("window");
+
+    agent.kill().unwrap();
+    agent.wait().unwrap();
+
+    let ended = b.ended();
+    let left = window.0.try_wait().unwrap();
+    assert!(left.is_none(), "the window was closed: {ended:#}");
+    window.unharmed();
 }
 
 /// On a busy machine the watcher can be too late to see who started a process. Here it is
