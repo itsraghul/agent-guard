@@ -1,6 +1,6 @@
 //! The only place that signals anything.
 //!
-//! From mcp-tether, `src/signal.rs`.
+//! From sweepup-mcp, `src/signal.rs`.
 
 use crate::platform::{self, Pid, Process};
 

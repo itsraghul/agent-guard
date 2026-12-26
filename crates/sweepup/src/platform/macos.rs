@@ -1,6 +1,6 @@
 //! macOS: libproc for the process table, kqueue for events.
 //!
-//! From mcp-tether, `src/platform/macos.rs`; its `experiments/README.md` has the measurements.
+//! From sweepup-mcp, `src/platform/macos.rs`; its `experiments/README.md` has the measurements.
 
 use super::{Event, Lineage, Pid, Process};
 use std::ffi::{CStr, c_int, c_void};

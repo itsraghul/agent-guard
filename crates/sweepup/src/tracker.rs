@@ -1,6 +1,6 @@
 //! The set of processes that descend from the agent.
 //!
-//! From mcp-tether, `src/tracker.rs`, with processes to keep and a start from the ledger added.
+//! From sweepup-mcp, `src/tracker.rs`, with processes to keep and a start from the ledger added.
 //!
 //! macOS keeps, for every process, the unique id of the process that forked it. It does not
 //! change when that parent exits and the process moves to launchd, so a process belongs to the

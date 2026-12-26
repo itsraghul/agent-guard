@@ -247,7 +247,7 @@ In priority order:
 
 ## 5. sweepup v0.1
 
-On macOS all of it is built except the sweep's timer (section 5.1). The MCP wrapper, A4, became a project of its own, `mcp-tether`; A1 to A3 were built and measured there and copied here.
+On macOS all of it is built except the sweep's timer (section 5.1). The MCP wrapper, A4, became a project of its own, `sweepup-mcp`; A1 to A3 were built and measured there and copied here.
 
 One engine, two front ends. The engine holds the process table, the tracked set and the kill logic. `mcp` and `run` are thin layers over it.
 
@@ -268,7 +268,7 @@ The Docker shim, `attach --from-hook` and the idle report stay in v0.2 as in the
 | WP | State |
 |---|---|
 | A1 to A3 | Done on macOS. Linux is not started |
-| A4 | Done, in `mcp-tether` |
+| A4 | Done, in `sweepup-mcp` |
 | A5 | Done, without a JSON Schema |
 | A6 | Done on macOS. Ctrl-C, Ctrl-Z, resizing, the exit code and closing the window were compared with and without the launcher in a real terminal |
 | A7 | `clean` is done, and every `run` does the same. A timer is not |
@@ -284,7 +284,7 @@ How it works, where that differs from the spec:
 
 Measured on an Apple Silicon Mac: starting takes 9 ms longer, the watcher uses 1.5 MB and no measurable CPU while idle, and 0.45 s of CPU for 2,000 commands.
 
-The name (D1) was chosen on 2026-12-26: `agentscope` became `sweepup`, because a well-known agent framework has the old name.
+The name (D1) was chosen on 2026-12-26: `agentscope` became `sweepup`, because a well-known agent framework has the old name. `mcp-tether` became `sweepup-mcp`, because an older project with that name does the same job.
 
 Open: a real agent session, Linux, and a timer for `clean`.
 
@@ -298,7 +298,7 @@ Open: a real agent session, Linux, and a timer for `clean`.
 | Commit signing and inherited `GIT_*` variables | Done: two tests | — |
 | Git LFS | Install git-lfs; snapshot a large tracked file; run `git lfs prune`; restore | README limits |
 | macOS privacy prompt | Not needed while the timer stays out of the protected folders. To go into them: a timer run against a repository under `~/Documents` with an unsigned build | — |
-| Name availability (decision D1) | Looked up on 2026-12-26: `sweepup`, `wt-guard` and `mcp-tether` are free on crates.io and in Homebrew. Other small projects on GitHub are called wt-guard and mcp-tether. Not looked up: domains, trademarks | Any public release |
+| Name availability (decision D1) | Looked up on 2026-12-26: `sweepup`, `sweepup-mcp` and `wt-guard` are free on crates.io and in Homebrew. Another small project on GitHub is called wt-guard. Not looked up: domains, trademarks | Any public release |
 | Linux | Run the experiment suite in a container; systemd tests in CI | sweepup |
 
 ## 7. Risks to watch
